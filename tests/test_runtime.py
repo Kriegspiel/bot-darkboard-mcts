@@ -475,3 +475,22 @@ def test_one_slow_game_runner_does_not_block_another_runner() -> None:
 
     assert not slow_runner.is_alive()
     assert not fast_runner.is_alive()
+
+
+def test_profile_opt_in_retries_without_stopping_play():
+    import pytest
+    from unittest.mock import call
+
+    with (
+        patch.object(api, "post_json", side_effect=[api.requests.ConnectionError(), {}]) as post,
+        patch.object(api, "get_json", return_value={"games": []}),
+        patch.object(api, "maybe_create_lobby_game"),
+        patch.object(api, "maybe_join_bot_lobby_game"),
+        patch.object(api, "prune_one_checkpoint"),
+        patch.object(api, "GameRunnerScheduler") as scheduler,
+        patch.object(api.time, "sleep", side_effect=[None, None, KeyboardInterrupt]),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        api.run_loop(2)
+    assert post.call_args_list == [call("/bots/profile", {"follow_human_spectators": True})] * 2
+    assert scheduler.return_value.reconcile.call_count == 3

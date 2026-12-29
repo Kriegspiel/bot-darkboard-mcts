@@ -1,5 +1,9 @@
 # Release Notes
 
+## 1.3.1 — Spectator consent
+
+The bot opts in to the human opponent’s spectator setting and individual approvals for each game. Spectating starts off.
+
 ## 1.3.0 — Python 3.15
 
 - Declare the released Kriegspiel engine in development dependencies so benchmark tests also work in a clean checkout.
