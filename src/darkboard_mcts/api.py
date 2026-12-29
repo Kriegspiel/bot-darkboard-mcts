@@ -664,9 +664,16 @@ def run_loop(poll_seconds: float) -> None:
     discovery_limit = active_game_discovery_limit()
     logger.info("active-game discovery limit configured: max=%s", discovery_limit)
     scheduler = GameRunnerScheduler(poll_seconds=poll_seconds)
+    synced = False
     try:
         while True:
             try:
+                if not synced:
+                    try:
+                        post_json("/bots/profile", {"follow_human_spectators": True})
+                        synced = True
+                    except requests.RequestException as exc:
+                        logger.warning("spectator preference sync failed: %s", exc)
                 mine = get_json(f"/game/mine/active?limit={discovery_limit}")
                 games = mine.get("games", [])
                 if not isinstance(games, list):
