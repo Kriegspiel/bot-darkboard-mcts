@@ -1,5 +1,11 @@
 # Release Notes
 
+## 1.5.1 — Public spectator preference
+
+Darkboard chooses Public for its own seat in every active game, including
+games resumed after a restart. The opponent can still restrict access.
+Failed requests retry independently of move selection.
+
 ## 1.5.0 — Rejections and endgame conversion
 
 - Remember recently rejected routes and unsafe king destinations. Prefer
