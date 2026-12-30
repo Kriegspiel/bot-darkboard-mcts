@@ -181,3 +181,49 @@ def test_recently_advanced_pawn_is_a_better_probe_when_a_try_is_announced():
     view = _view("8/8/8/8/3P4/8/P7/K7", ("d4e5", "a2b3"), _ours("d2d4"), _reply(next_turn_pawn_tries=1))
     scores = _scores(view)
     assert scores["d4e5"].decision_adjustment > scores["a2b3"].decision_adjustment
+
+
+@pytest.mark.parametrize(
+    ("line", "legal"),
+    [
+        ("e2e4 d7d5", {"e4d5"}),
+        ("e2e4 d7d5 h2h3", {"d5e4"}),
+        ("e2e4 a7a6 e4e5 d7d5", {"e5d6"}),  # en passant
+        ("e2e4 a7a6 c2c4 d7d5", {"c4d5", "e4d5"}),
+    ],
+)
+def test_pawn_deductions_survive_every_private_retry_with_wild16(line, legal):
+    from darkboard_mcts import local_benchmark as referee
+
+    game = referee.Wild16Game()
+    records = []
+    for ply, uci in enumerate(line.split(), 1):
+        color = referee._color_name(game.turn)
+        result = referee._attempt_move(game, uci)
+        assert result["move_done"]
+        records.append(referee._move_record(ply=ply, color=color, uci=uci, result=result))
+    assert result["next_turn_pawn_tries"] == len(legal)
+    payload = referee._state_payload(
+        game,
+        game_code="TEST",
+        viewer_color=referee._color_name(game.turn),
+        state="active",
+        move_number=len(records) + 1,
+        move_records=records,
+    )
+    view = BeliefState.from_api_state(payload)
+    board = chess.Board(view.visible_fen)
+    assert not board.occupied_co[not view.color]
+    for uci in view.legal_actions:
+        if uci in legal or uci[0] == uci[2] or board.piece_type_at(chess.parse_square(uci[:2])) != chess.PAWN:
+            continue
+        memory = _memory(view)
+        assert not memory.excluded_pawns & legal
+        assert memory.forced_pawns <= legal
+        result = referee._attempt_move(game, uci)
+        assert not result["move_done"]
+        view = after_attempt(view, uci, result)
+    assert _memory(view).forced_pawns == legal
+    selected = search(view, config=MCTSConfig(max_iterations=48)).actions[0]
+    assert selected in legal
+    assert referee._attempt_move(game, selected)["move_done"]
