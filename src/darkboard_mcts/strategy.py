@@ -200,9 +200,9 @@ def decision_adjustment(
         bonus -= outcome.legal_probability * _major_safety(belief, board, move, piece)
     if piece == chess.KING:
         # The same view and check direction can recur in a forced shuttle.
-        # Prefer the proven escape only after two successes. A new capture
-        # or pawn hint can offer a different way out.
-        if memory.evasions[uci] >= 2:
+        # Require three successes to avoid reacting to brief repeats.
+        # A new capture or pawn hint can offer a different way out.
+        if memory.evasions[uci] >= 3:
             bonus += 320
         direction = check_direction(target, source)
         if direction in checking and not recapture:

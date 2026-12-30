@@ -229,21 +229,22 @@ def test_pawn_deductions_survive_every_private_retry_with_wild16(line, legal):
     assert referee._attempt_move(game, selected)["move_done"]
 
 
-def test_repeated_check_prefers_twice_successful_escape_even_with_intervening_rejections():
+def test_sustained_check_prefers_a_proven_escape_even_with_intervening_rejections():
     check = _reply(special_announcement="CHECK_RANK")
     cycle = (check, _ours("a2a3", move_done=False), _ours("a2a1"), check, _ours("a1a2"))
-    view = _view("8/8/8/8/3N4/8/K7/8", ("a2a1", "a2a3", "d4c2"), *cycle, *cycle, check)
-    assert _memory(view).evasions == {"a2a1": 2}
+    view = _view("8/8/8/8/3N4/8/K7/8", ("a2a1", "a2a3", "d4c2"), *cycle, *cycle, *cycle, check)
+    assert _memory(view).evasions == {"a2a1": 3}
     assert _scores(view)["a2a1"].decision_adjustment > 0
     assert search(view, config=MCTSConfig(max_iterations=48)).actions[0] == "a2a1"
-    once = replace(view, referee_log=(*cycle, check))
-    assert _scores(once)["a2a1"].decision_adjustment == 0
+    for repeats in (1, 2):
+        brief = replace(view, referee_log=(*cycle * repeats, check))
+        assert _scores(brief)["a2a1"].decision_adjustment == 0
     for changed in (
         _reply(checks=["CHECK_FILE"]),
         _reply(checks=["CHECK_RANK"], capture_square="a3"),
         _reply(checks=["CHECK_RANK"], next_turn_pawn_tries=1),
         _reply(),
     ):
-        assert not _memory(replace(view, referee_log=(*cycle, *cycle, changed))).evasions
+        assert not _memory(replace(view, referee_log=(*cycle, *cycle, *cycle, changed))).evasions
     failed = after_attempt(view, "a2a1", {"move_done": False})
     assert "a2a1" not in search(failed, config=MCTSConfig(max_iterations=16)).actions
