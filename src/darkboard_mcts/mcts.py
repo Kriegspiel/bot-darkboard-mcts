@@ -187,14 +187,17 @@ def _action_node(score: ActionScore) -> ActionNode:
     pawn = min(capture, _clamp(score.pawn_capture_probability))
     # Keep the metaposition and strategic priors at the root. Tactical gains
     # and losses are scored on the events where they occur, exactly once.
-    base = score.development + score.endgame_urgency
+    base = score.development + score.endgame_urgency + score.decision_adjustment
     if legal:
         # These two priors are already weighted by acceptance in the fallback.
         base += (score.metaposition_adjustment + score.promotion_race_bonus) / legal
     branches = {}
     if legal < 1:
         branches["illegal"] = OwnOutcomeNode(
-            "illegal", 1 - legal, -score.illegal_cost, {"retry": OpponentOutcomeNode("retry", 1.0, 0.0)}
+            "illegal",
+            1 - legal,
+            score.decision_adjustment - score.illegal_cost,
+            {"retry": OpponentOutcomeNode("retry", 1.0, 0.0)},
         )
     for kind, mass, reward in (
         ("quiet", 1 - capture, 0.0),

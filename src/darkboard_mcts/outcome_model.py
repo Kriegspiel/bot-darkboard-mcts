@@ -82,6 +82,7 @@ def estimate_referee_outcome(
     move: chess.Move,
     piece: chess.Piece,
     latest_capture_square: chess.Square | None = None,
+    confirmed_pawn_capture: bool = False,
 ) -> RefereeOutcomeEstimate:
     """Estimate public referee outcomes for one possible attempt."""
 
@@ -122,6 +123,13 @@ def estimate_referee_outcome(
         elif king >= 1:
             pw = pc = 0.0
     legal = _clamp_probability(legal - pin)
+    if confirmed_pawn_capture and pawn and not straight:
+        # The public count can resolve a previously ambiguous route,
+        # including an en passant target with zero prior occupancy.
+        legal = 1.0
+        pin = 0.0
+        if not (pw + pc):
+            pw = 1.0
     expected = pw * PIECE_VALUES[chess.PAWN] + pc * GENERIC_OPPONENT_PIECE_VALUE
     if straight:
         expected = -occupancy * 80.0

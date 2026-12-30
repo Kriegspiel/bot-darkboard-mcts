@@ -8,7 +8,7 @@ import logging
 import chess
 
 from darkboard_mcts.belief import BeliefState
-from darkboard_mcts.evidence import last_opponent_move
+from darkboard_mcts.evidence import last_opponent_move, referee_events
 from darkboard_mcts.endgame import EndgameWeights
 from darkboard_mcts.endgame import evaluate_endgame_urgency
 from darkboard_mcts.metaposition import MetapositionWeights
@@ -19,6 +19,7 @@ from darkboard_mcts.outcome_model import PIECE_VALUES
 from darkboard_mcts.outcome_model import estimate_referee_outcome
 from darkboard_mcts.quiescence import QuiescenceWeights
 from darkboard_mcts.quiescence import evaluate_quiescence
+from darkboard_mcts.strategy import TurnMemory, decision_adjustment, turn_memory
 
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class ActionScore:
     king_edge_pressure: float = 0.0
     checkmating_pressure: float = 0.0
     endgame_urgency: float = 0.0
+    decision_adjustment: float = 0.0
 
 
 def ranked_action_scores(belief: BeliefState) -> tuple[ActionScore, ...]:
@@ -70,20 +72,20 @@ def ranked_action_scores(belief: BeliefState) -> tuple[ActionScore, ...]:
         return tuple(ActionScore(uci=uci, score=0.0) for uci in sorted(actions))
 
     last = last_opponent_move(belief)
-    latest = last.capture_square if last else None
-    ages = observation_ages(belief)
-    scores = [_score(belief, board, uci, latest, ages) for uci in actions]
+    events = referee_events(belief)
+    memory = turn_memory(belief, board, events, last)
+    ages = observation_ages(belief, events)
+    scores = [_score(belief, board, uci, memory, ages) for uci in actions]
     return tuple(sorted(scores, key=lambda item: (-item.score, item.uci)))
 
 
 def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> ActionScore:
     last = last_opponent_move(belief)
-    return _score(belief, board, uci, last.capture_square if last else None, observation_ages(belief))
+    events = referee_events(belief)
+    return _score(belief, board, uci, turn_memory(belief, board, events, last), observation_ages(belief, events))
 
 
-def _score(
-    belief: BeliefState, board: chess.Board, uci: str, latest_capture_square: int | None, ages: tuple[int, ...]
-) -> ActionScore:
+def _score(belief: BeliefState, board: chess.Board, uci: str, memory: TurnMemory, ages: tuple[int, ...]) -> ActionScore:
     try:
         move = chess.Move.from_uci(uci)
     except ValueError:
@@ -93,6 +95,7 @@ def _score(
     if piece is None or piece.color != belief.color:
         return ActionScore(uci=uci, score=0.0)
 
+    latest_capture_square = memory.last.capture_square if memory.last else None
     weights = OutcomeModelWeights.from_env()
     outcome = estimate_referee_outcome(
         belief,
@@ -100,6 +103,7 @@ def _score(
         move=move,
         piece=piece,
         latest_capture_square=latest_capture_square,
+        confirmed_pawn_capture=uci[:4] in memory.forced_pawns,
     )
     quiescence = evaluate_quiescence(
         belief,
@@ -146,6 +150,7 @@ def _score(
     )
     legality_penalty = outcome.illegal_probability * weights.illegal_attempt_penalty
 
+    adjustment = decision_adjustment(belief, board, move, piece.piece_type, outcome, memory)
     score = (
         capture_value
         + check_pressure
@@ -157,6 +162,7 @@ def _score(
         + quiescence.adjustment
         + metaposition.adjustment
         + endgame_urgency
+        + adjustment
     )
     action_score = ActionScore(
         uci=uci,
@@ -194,6 +200,7 @@ def _score(
         king_edge_pressure=metaposition.king_edge_pressure,
         checkmating_pressure=metaposition.checkmating_pressure,
         endgame_urgency=endgame_urgency,
+        decision_adjustment=adjustment,
     )
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug("action_score %s", action_score)
