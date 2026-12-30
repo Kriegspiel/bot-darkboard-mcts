@@ -21,6 +21,7 @@ class TurnMemory:
     recent: Counter[str] = field(default_factory=Counter)
     unsafe: Counter[int] = field(default_factory=Counter)
     repeated: Counter[str] = field(default_factory=Counter)
+    evasions: Counter[str] = field(default_factory=Counter)
     previous: chess.Move | None = None
     reversible: int = 0
     forced_pawns: set[str] = field(default_factory=set)
@@ -34,6 +35,7 @@ def turn_memory(
     memory = TurnMemory(last)
     cursor = board.copy(stack=False)
     age = 0
+    evasion = None
     for event in reversed(events):
         if event.is_status:
             continue
@@ -41,6 +43,11 @@ def turn_memory(
             break
         if not event.ours:
             if event.move_done:
+                # In reverse order the check prompting a successful escape
+                # comes after any rejected attempts on that same turn.
+                if evasion and last and event.checks == last.checks:
+                    memory.evasions[evasion] += 1
+                evasion = None
                 age += 1
                 if age > 24:
                     break
@@ -75,11 +82,14 @@ def turn_memory(
             or (piece.piece_type == chess.KING and chess.square_distance(source, target) > 1)
         ):
             break
+        evasion = None
         cursor.remove_piece_at(target)
         cursor.set_piece_at(source, piece)
         memory.reversible += 1
         if cursor.occupied == board.occupied and cursor.board_fen() == board.board_fen():
             memory.repeated[event.uci] += 1
+            if piece.piece_type == chess.KING and last and last.checks and not last.pawn_tries:
+                evasion = event.uci
 
     if last and last.pawn_tries:
         _pawn_routes(memory, belief, board, last)
@@ -189,6 +199,11 @@ def decision_adjustment(
     if piece in (chess.QUEEN, chess.ROOK):
         bonus -= outcome.legal_probability * _major_safety(belief, board, move, piece)
     if piece == chess.KING:
+        # The same view and check direction can recur in a forced shuttle.
+        # Prefer the proven escape only after two successes. A new capture
+        # or pawn hint can offer a different way out.
+        if memory.evasions[uci] >= 2:
+            bonus += 320
         direction = check_direction(target, source)
         if direction in checking and not recapture:
             # Along a checking rank/file the only escape is to capture the
