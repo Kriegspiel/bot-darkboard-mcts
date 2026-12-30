@@ -318,6 +318,13 @@ decision tree, complete one-step expectations, decision maxima and visit
 selection. It adds directional belief updates, observation age, tactical
 exchange sequences, a priority planner and lone-king search.
 
+### `1.5.0` — Rejections and endgame conversion
+
+The [paired matches](../benchmarks/paired-1.5.0) motivated changes to root
+ordering. The bot uses counts of distinct pawn captures, recent private
+rejections, repeated visible positions and the risk of losing a checking
+piece. The original search budget and service limits remain in place.
+
 ### Further research
 
 - Add progressive widening if branching dominates runtime.

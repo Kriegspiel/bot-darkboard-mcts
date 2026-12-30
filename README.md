@@ -25,7 +25,8 @@ Computer Olympiad ruleset used by Darkboard in the public papers:
 1. Rebuild three opponent occupancy maps from the last checkpoint, material
    counts and new viewer-visible evidence. Advance them on quiet replies too.
 2. Score the API attempts for legality, material, safety, information and
-   position. This ordering also serves as a deterministic fallback.
+   position. Use recent rejections, repeated positions and counted pawn
+   captures to refine that ordering. It also serves as a deterministic fallback.
 3. Use Approach C to grow a search tree of attempts and referee outcomes.
    Average all modeled outcomes at a fresh leaf. Take the highest expected
    value among the bot's continuations. Extend tactical exchanges.
@@ -35,6 +36,8 @@ Computer Olympiad ruleset used by Darkboard in the public papers:
 5. Submit the selected API attempt. After rejection, record the new evidence
    and search the remaining attempts on the same turn.
 
+The [paired matches](benchmarks/paired-1.5.0) compare successive releases
+and revisit five endgames where version 1.4.0 stalled with a material lead.
 The [first 300-game baseline](benchmarks/base-1.0.0) measured version 1.0.0.
 Results from local games describe the tested versions, opponents and budgets
 only. See [benchmarking](docs/benchmarking.md) for reproducibility and coverage.

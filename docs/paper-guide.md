@@ -46,6 +46,36 @@ For example, a 2% chance to take a generic piece worth 360 contributes
 7.2 centipawns before reply costs when acceptance is certain. A single
 favorable sample cannot turn that contribution into 360.
 
+## Local extensions in 1.5.0
+
+The [paired match study](../benchmarks/paired-1.5.0) motivated these
+changes. Their weights are local choices. The published Approach C reply
+rates and the specialized lone-king search are unchanged.
+
+- `strategy.py` counts different pawn capture routes. If every remaining
+  route must work to satisfy the announced count, the bot treats them as
+  certain captures. When only one capture exists, a target that another
+  unpinned pawn could also take can be ruled out. The latter deduction
+  skips checks and the possible en passant rank. A rejected promotion also
+  covers the other promotion choices on that route.
+- Reconstruct up to 24 opposing turns by undoing our reversible moves
+  on our visible board. Stop at a capture, a friendly pawn move, castling
+  or incomplete history. Discount a repeated move from the same friendly
+  position and remember failed probes for up to three opposing turns.
+  Identical friendly positions need not have identical opposing pieces.
+  On recurring checks, favor a king step that worked at least three
+  times from the same friendly position against the same direction. A new
+  capture or pawn hint disables that preference. All remaining API
+  attempts stay available.
+- The root considers how easily a king could take an undefended rook or
+  queen, and the cost of a pawn attack even when the major piece has
+  support. It values answering a recent capture, leaving an announced
+  line of check and bringing the king toward a pawn or the opposing king
+  in sparse endings.
+- The decision adjustment enters each root outcome once, including the
+  retry branch. The static fallback uses it as well. It is reconstructed
+  from the viewer's scoresheet, so a restart needs no new snapshot fields.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

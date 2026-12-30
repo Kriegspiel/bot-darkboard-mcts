@@ -8,7 +8,7 @@ from os import environ
 import chess
 
 from darkboard_mcts.belief import BeliefState
-from darkboard_mcts.evidence import referee_events
+from darkboard_mcts.evidence import RefereeEvent, referee_events
 from darkboard_mcts.outcome_model import GENERIC_OPPONENT_PIECE_VALUE
 from darkboard_mcts.outcome_model import PIECE_VALUES
 from darkboard_mcts.outcome_model import RefereeOutcomeEstimate, RAYS, cleared_path, project_move, travel_path
@@ -130,7 +130,7 @@ def build_metaposition(belief: BeliefState, *, board: chess.Board) -> Metapositi
     )
 
 
-def observation_ages(belief: BeliefState) -> tuple[int, ...]:
+def observation_ages(belief: BeliefState, events: tuple[RefereeEvent, ...] | None = None) -> tuple[int, ...]:
     """Opponent turns since a square was observed, IJCAI 2007 §4.3.
 
     A failed probe cannot certify an entire empty ray. A successful move
@@ -139,7 +139,7 @@ def observation_ages(belief: BeliefState) -> tuple[int, ...]:
     """
     turn = 0
     observed = [0] * 64
-    for event in referee_events(belief):
+    for event in events if events is not None else referee_events(belief):
         if not event.move_done:
             continue
         if event.ours is False:
