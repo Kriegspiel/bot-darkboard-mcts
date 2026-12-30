@@ -24,6 +24,7 @@ class TurnMemory:
     previous: chess.Move | None = None
     reversible: int = 0
     forced_pawns: set[str] = field(default_factory=set)
+    excluded_pawns: set[str] = field(default_factory=set)
 
 
 def turn_memory(
@@ -81,21 +82,47 @@ def turn_memory(
             memory.repeated[event.uci] += 1
 
     if last and last.pawn_tries:
-        # Wild 16 announces a number of distinct legal (source, destination)
-        # pairs. Four promotions belong to the same pair, even after a retry.
-        routes = set()
-        for uci in belief.legal_actions:
-            if len(uci) < 4 or uci[0] == uci[2] or uci[:4] in memory.failed:
-                continue
-            try:
-                move = chess.Move.from_uci(uci)
-            except ValueError:
-                continue
-            if board.piece_type_at(move.from_square) == chess.PAWN:
-                routes.add(uci[:4])
-        if len(routes) == last.pawn_tries:
-            memory.forced_pawns = routes
+        _pawn_routes(memory, belief, board, last)
     return memory
+
+
+def _pawn_routes(memory: TurnMemory, belief: BeliefState, board: chess.Board, last: RefereeEvent) -> None:
+    """Count origin/destination pairs, including all promotions just once."""
+    routes = set()
+    king = board.king(belief.color)
+    for uci in belief.legal_actions:
+        route = uci[:4]
+        if len(route) < 4 or route[0] == route[2] or route in memory.failed:
+            continue
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            continue
+        source, target = move.from_square, move.to_square
+        if board.piece_type_at(source) != chess.PAWN:
+            continue
+        routes.add(route)
+        if (
+            last.pawn_tries != 1
+            or last.checks
+            or king is None
+            or chess.square_rank(target) == (5 if belief.color else 2)
+        ):
+            continue
+        # If this pawn could capture, a second pawn attacking the same
+        # square would also have a legal capture unless it exposed our king.
+        # En passant may uncover a line through the victim, so skip that rank.
+        attackers = chess.BB_PAWN_ATTACKS[not belief.color][target] & board.pawns & board.occupied_co[belief.color]
+        for other in chess.scan_forward(attackers & ~chess.BB_SQUARES[source]):
+            ray = chess.ray(king, other)
+            if not ray or chess.between(king, other) & board.occupied or ray & chess.BB_SQUARES[target]:
+                memory.excluded_pawns.add(route)
+    possible = routes - memory.excluded_pawns
+    if len(possible) == last.pawn_tries:
+        memory.forced_pawns = possible
+    elif len(possible) < last.pawn_tries:
+        # Incomplete or inconsistent history cannot justify a deduction.
+        memory.excluded_pawns.clear()
 
 
 def _major_safety(belief: BeliefState, board: chess.Board, move: chess.Move, piece: int) -> float:
@@ -128,7 +155,7 @@ def decision_adjustment(
     checking = last.checks if last else ()
     source, target = move.from_square, move.to_square
     recapture = last is not None and target == last.capture_square and outcome.recapture_probability > 0
-    if route in memory.failed:
+    if route in memory.failed or route in memory.excluded_pawns:
         return -5000.0
     if piece == chess.PAWN and abs(target - source) == 16 and not checking:
         if chess.Move(source, (source + target) // 2).uci() in memory.failed:
@@ -149,6 +176,16 @@ def decision_adjustment(
             previous = memory.previous
             if previous and (previous.to_square, previous.from_square) == (source, target):
                 bonus -= min(95, 10 * memory.reversible)
+    if (
+        piece == chess.PAWN
+        and last
+        and last.pawn_tries
+        and memory.previous
+        and memory.previous.to_square == source
+        and chess.square_file(source) != chess.square_file(target)
+    ):
+        # This pawn only just gained access to the two new diagonals.
+        bonus += 80
     if piece in (chess.QUEEN, chess.ROOK):
         bonus -= outcome.legal_probability * _major_safety(belief, board, move, piece)
     if piece == chess.KING:
