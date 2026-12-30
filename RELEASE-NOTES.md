@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.5.0 — Rejections and endgame conversion
+
+- Remember recently rejected routes and unsafe king destinations. Prefer
+  leaving an announced checking line while preserving possible recaptures.
+- Use the Wild 16 pawn count to resolve captures and group promotion
+  choices by their origin and destination.
+- Discourage repeated moves from the same visible position. In sparse
+  endings, bring the king toward friendly pawns or the opposing king.
+- Account for exposed queen and rook moves, including contact checks.
+  See the [paired match results](benchmarks/paired-1.5.0).
+- Existing checkpoints, API behavior and service settings remain compatible.
+
 ## 1.4.0 — Referee search and priority planning
 
 - Grow an Approach C search tree across turns. Weight the full modeled

@@ -1,0 +1,201 @@
+version,opponent,played_at,pair,color,opening_uci,plies,result,reason,turns,rejections,opponent_turns,opponent_rejections,repeated_moves,opponent_repeated_moves,final_material
+1.4.0,1.3.1,2f327871bc61,0,black,,32,W,checkmate,16,12,16,37,0,0,kqrbbnpppppp/kqrrbnnppppppp
+1.4.0,1.3.1,2f327871bc61,0,white,,65,W,checkmate,33,21,32,51,0,0,krrnppppp/krrnpp
+1.4.0,1.3.1,2f327871bc61,1,black,e2e4 e7e5,16,W,checkmate,7,10,7,17,0,0,kqrrbbnnppppppp/kqrrbbnnpppppp
+1.4.0,1.3.1,2f327871bc61,1,white,e2e4 e7e5,143,W,checkmate,71,18,70,228,0,0,kqr/k
+1.4.0,1.3.1,2f327871bc61,2,black,d2d4 d7d5,46,W,checkmate,22,12,22,21,0,0,kqrrbnppppp/krrnppppp
+1.4.0,1.3.1,2f327871bc61,2,white,d2d4 d7d5,213,W,checkmate,106,17,105,160,6,12,kqppp/k
+1.4.0,1.3.1,2f327871bc61,3,black,g1f3 g8f6,238,W,checkmate,118,29,118,184,9,11,kq/k
+1.4.0,1.3.1,2f327871bc61,3,white,g1f3 g8f6,57,W,checkmate,28,11,27,60,0,0,kqrrppppp/krbbppppp
+1.4.0,1.3.1,2f327871bc61,4,black,c2c4 e7e5,96,W,checkmate,47,6,47,84,0,0,kqqnpp/krppp
+1.4.0,1.3.1,2f327871bc61,4,white,c2c4 e7e5,37,W,checkmate,18,5,17,41,0,0,kqqrrbbnpppppp/krrbnpppppp
+1.4.0,1.3.1,2f327871bc61,5,black,e2e4 c7c5,72,W,checkmate,35,19,35,40,0,0,kqqrpp/krnpp
+1.4.0,1.3.1,2f327871bc61,5,white,e2e4 c7c5,49,W,checkmate,24,4,23,10,0,0,krrnnpppp/krrbbnnpp
+1.4.0,1.3.1,2f327871bc61,6,black,g2g3 d7d5,52,W,checkmate,25,1,25,101,1,0,kqrrbnnppppp/kqrrbnnppppp
+1.4.0,1.3.1,2f327871bc61,6,white,g2g3 d7d5,129,W,checkmate,64,13,63,93,0,2,kqqpp/kppp
+1.4.0,1.3.1,2f327871bc61,7,black,d2d4 g8f6,213,D,insufficient_material,105,64,106,74,4,6,k/kn
+1.4.0,1.3.1,2f327871bc61,7,white,d2d4 g8f6,31,W,checkmate,15,0,14,21,0,0,kqrrbnpppppp/kqrrbnppppp
+1.4.0,1.3.1,2f327871bc61,8,black,b2b3 h7h5 e2e4 d7d5 b3b4 c8e6,18,W,checkmate,6,7,6,7,0,0,kqrrbbnnpppppp/krrbnnppppppp
+1.4.0,1.3.1,2f327871bc61,8,white,b2b3 h7h5 e2e4 d7d5 b3b4 c8e6,61,W,checkmate,28,7,27,52,0,0,kqrrbnppp/krrnppp
+1.4.0,1.3.1,2f327871bc61,9,black,b2b3 b7b5,466,D,insufficient_material,232,189,232,173,75,79,k/kn
+1.4.0,1.3.1,2f327871bc61,9,white,b2b3 b7b5,67,W,checkmate,33,9,32,71,0,0,kqrrnppp/krrnnppp
+1.4.0,1.3.1,2f327871bc61,10,black,e2e4 g7g5 d1f3 f7f6,206,W,checkmate,101,22,101,256,8,14,kqp/k
+1.4.0,1.3.1,2f327871bc61,10,white,e2e4 g7g5 d1f3 f7f6,700,cap,ply_limit,348,7,348,589,257,264,kqp/kp
+1.4.0,1.3.1,2f327871bc61,11,black,c2c4 c7c5 b1a3 e7e5 b2b3 g8e7,700,cap,ply_limit,347,14,347,241,253,244,kqr/kpp
+1.4.0,1.3.1,2f327871bc61,11,white,c2c4 c7c5 b1a3 e7e5 b2b3 g8e7,88,L,checkmate,41,26,41,47,0,0,kqpp/krrbn
+1.4.0,1.3.1,2f327871bc61,12,black,d2d3 c7c5,114,W,checkmate,56,16,56,158,0,0,kqqrpp/kppp
+1.4.0,1.3.1,2f327871bc61,12,white,d2d3 c7c5,183,D,insufficient_material,91,96,90,68,3,4,k/kn
+1.4.0,1.3.1,2f327871bc61,13,black,b1c3 d7d6 c3a4 c7c6,700,cap,ply_limit,348,32,348,225,258,245,k/kp
+1.4.0,1.3.1,2f327871bc61,13,white,b1c3 d7d6 c3a4 c7c6,179,W,checkmate,88,26,87,216,14,3,krrpp/krppp
+1.4.0,1.3.1,2f327871bc61,14,black,f2f4 a7a5 h2h4 b7b5 c2c3 b8c6,60,W,checkmate,27,8,27,61,0,0,krrbpppppp/kqrbppp
+1.4.0,1.3.1,2f327871bc61,14,white,f2f4 a7a5 h2h4 b7b5 c2c3 b8c6,113,W,checkmate,54,5,53,119,0,1,kqrbp/krn
+1.4.0,1.3.1,2f327871bc61,15,black,a2a3 a7a5,58,W,checkmate,28,12,28,19,0,0,kqrrppppp/krrbnppp
+1.4.0,1.3.1,2f327871bc61,15,white,a2a3 a7a5,700,cap,ply_limit,349,9,349,727,252,250,kqn/kp
+1.4.0,1.3.1,2f327871bc61,16,black,e2e4 g7g5 f2f3 g8h6,700,cap,ply_limit,348,69,348,128,211,267,k/kp
+1.4.0,1.3.1,2f327871bc61,16,white,e2e4 g7g5 f2f3 g8h6,49,W,checkmate,23,6,22,42,0,0,kqrrbbnppppppp/kqrrbnpppppp
+1.4.0,1.3.1,2f327871bc61,17,black,f2f4 d7d5 e2e3 b7b6 g1e2 f7f6,700,cap,ply_limit,347,711,347,138,196,221,k/kq
+1.4.0,1.3.1,2f327871bc61,17,white,f2f4 d7d5 e2e3 b7b6 g1e2 f7f6,41,W,checkmate,18,6,17,31,0,0,kqrrbbnnppppp/kqrrbbnpppppp
+1.4.0,1.3.1,2f327871bc61,18,black,a2a3 f7f5,118,W,checkmate,58,18,58,137,0,0,kqqbppp/kpp
+1.4.0,1.3.1,2f327871bc61,18,white,a2a3 f7f5,81,W,checkmate,40,6,39,102,0,0,kqqrbpppp/krbnpppp
+1.4.0,1.3.1,2f327871bc61,19,black,f2f3 f7f6 b2b4 b7b6,84,W,checkmate,40,6,40,125,0,0,kqrrpp/kqnpp
+1.4.0,1.3.1,2f327871bc61,19,white,f2f3 f7f6 b2b4 b7b6,115,W,checkmate,56,17,55,140,0,0,kqrnppp/knp
+1.4.0,1.3.1,2f327871bc61,20,black,f2f3 f7f5 c2c4 h7h6 b1c3 c7c5,147,L,checkmate,70,35,71,102,1,3,k/kqrp
+1.4.0,1.3.1,2f327871bc61,20,white,f2f3 f7f5 c2c4 h7h6 b1c3 c7c5,241,W,checkmate,118,57,117,150,4,11,kq/k
+1.4.0,1.3.1,2f327871bc61,21,black,b2b4 f7f5,234,D,insufficient_material,116,35,116,155,4,7,k/k
+1.4.0,1.3.1,2f327871bc61,21,white,b2b4 f7f5,67,W,checkmate,33,7,32,189,0,0,kqrbbpppp/kqrrbbnnpppp
+1.4.0,1.3.1,2f327871bc61,22,black,e2e4 a7a5 c2c3 b8a6,84,W,checkmate,40,32,40,127,0,0,kqqrpppp/kqrbnpp
+1.4.0,1.3.1,2f327871bc61,22,white,e2e4 a7a5 c2c3 b8a6,59,W,checkmate,28,14,27,37,0,0,kqqrppp/kqrnppp
+1.4.0,1.3.1,2f327871bc61,23,black,b2b3 g7g6 c1b2 g8h6 c2c3 h6f5,240,W,checkmate,117,30,117,252,7,9,kq/k
+1.4.0,1.3.1,2f327871bc61,23,white,b2b3 g7g6 c1b2 g8h6 c2c3 h6f5,235,W,checkmate,115,23,114,185,1,6,kq/k
+1.4.0,1.3.1,2f327871bc61,24,black,a2a4 b8a6,116,W,checkmate,57,7,57,91,0,2,kqqppp/krbnpp
+1.4.0,1.3.1,2f327871bc61,24,white,a2a4 b8a6,207,W,checkmate,103,21,102,271,13,12,kqqpp/k
+1.4.0,1.3.1,2f327871bc61,25,black,d2d3 a7a6 e2e3 b8c6,38,W,checkmate,17,9,17,15,0,0,kqrrbbnpppppp/kqrrbbnnpppp
+1.4.0,1.3.1,2f327871bc61,25,white,d2d3 a7a6 e2e3 b8c6,175,W,checkmate,86,22,85,111,2,3,kqppp/k
+1.4.0,1.3.1,2f327871bc61,26,black,a2a3 h7h6 b1c3 c7c5 b2b3 g8f6,64,W,checkmate,29,10,29,84,0,0,kqrrbnppppppp/krrbnppp
+1.4.0,1.3.1,2f327871bc61,26,white,a2a3 h7h6 b1c3 c7c5 b2b3 g8f6,47,W,checkmate,21,3,20,26,0,0,kqqrrbppppp/krbbnppppp
+1.4.0,1.3.1,2f327871bc61,27,black,b2b3 b7b6,700,cap,ply_limit,349,35,349,142,217,266,k/kp
+1.4.0,1.3.1,2f327871bc61,27,white,b2b3 b7b6,700,cap,ply_limit,349,51,349,357,269,269,kqp/kp
+1.4.0,1.3.1,2f327871bc61,28,black,f2f4 f7f5 b2b4 a7a6,34,W,checkmate,15,6,15,15,0,0,kqrrbnpppppp/krrbbnpppp
+1.4.0,1.3.1,2f327871bc61,28,white,f2f4 f7f5 b2b4 a7a6,142,L,checkmate,69,29,69,130,1,0,k/kqbnp
+1.4.0,1.3.1,2f327871bc61,29,black,h2h3 b8c6 c2c4 h7h5 b1a3 c6a5,368,W,checkmate,181,25,181,127,66,59,kqq/kq
+1.4.0,1.3.1,2f327871bc61,29,white,h2h3 b8c6 c2c4 h7h5 b1a3 c6a5,331,D,insufficient_material,163,145,162,74,42,34,k/k
+1.4.0,1.3.1,2f327871bc61,30,black,f2f4 g7g6,60,W,checkmate,29,1,29,55,0,0,kqrbbnppp/kqrrbbnppppppp
+1.4.0,1.3.1,2f327871bc61,30,white,f2f4 g7g6,97,W,checkmate,48,9,47,135,1,2,kqqqrrnpp/krp
+1.4.0,1.3.1,2f327871bc61,31,black,h2h4 c7c5 e2e4 d7d6,122,W,checkmate,59,10,59,116,7,8,kqrbp/kppp
+1.4.0,1.3.1,2f327871bc61,31,white,h2h4 c7c5 e2e4 d7d6,23,W,checkmate,10,6,9,18,0,0,kqrrbbnnpppppp/kqrrbbnnppppp
+1.4.0,1.3.1,2f327871bc61,32,black,b2b4 b7b6 h2h4 d7d5 c2c3 c8e6,86,W,checkmate,40,14,40,84,0,0,kqrrpp/kqrbpp
+1.4.0,1.3.1,2f327871bc61,32,white,b2b4 b7b6 h2h4 d7d5 c2c3 c8e6,239,D,insufficient_material,117,151,116,186,24,23,k/k
+1.4.0,1.3.1,2f327871bc61,33,black,c2c4 b8c6,206,W,checkmate,102,42,102,149,0,6,kq/k
+1.4.0,1.3.1,2f327871bc61,33,white,c2c4 b8c6,185,W,checkmate,92,7,91,87,5,5,kq/k
+1.4.0,1.3.1,2f327871bc61,34,black,e2e4 g8h6 c2c3 b8c6,44,W,checkmate,20,9,20,39,0,0,kqrrbpppppp/krrbnnppppp
+1.4.0,1.3.1,2f327871bc61,34,white,e2e4 g8h6 c2c3 b8c6,700,cap,ply_limit,348,17,348,978,273,274,kqnpp/kp
+1.4.0,1.3.1,2f327871bc61,35,black,g2g3 h7h6 b1c3 c7c6 g3g4 a7a5,700,cap,ply_limit,347,11,347,172,262,272,kn/kp
+1.4.0,1.3.1,2f327871bc61,35,white,g2g3 h7h6 b1c3 c7c6 g3g4 a7a5,119,W,checkmate,57,19,56,93,0,4,kqbpp/krbpp
+1.4.0,1.3.1,2f327871bc61,36,black,b1a3 g8f6,62,W,checkmate,30,0,30,20,0,6,kqrrbnpppppp/krrnnppppp
+1.4.0,1.3.1,2f327871bc61,36,white,b1a3 g8f6,67,W,checkmate,33,17,32,90,0,0,kqqqrbnpp/krrnpppp
+1.4.0,1.3.1,2f327871bc61,37,black,b1a3 c7c6 a3b5 g7g5,52,W,checkmate,24,6,24,23,0,0,kqqrrbnpp/kqrrpppp
+1.4.0,1.3.1,2f327871bc61,37,white,b1a3 c7c6 a3b5 g7g5,69,W,checkmate,33,13,32,57,0,0,kqrrbppppp/krrnnpppp
+1.4.0,1.3.1,2f327871bc61,38,black,b2b4 b7b5 a2a3 e7e5 a1a2 d8f6,124,W,checkmate,59,10,59,103,0,0,kqqp/kn
+1.4.0,1.3.1,2f327871bc61,38,white,b2b4 b7b5 a2a3 e7e5 a1a2 d8f6,47,W,checkmate,21,17,20,80,0,0,kqrrbnppp/krrbbnnpppppp
+1.4.0,1.3.1,2f327871bc61,39,black,h2h3 b8c6,106,W,checkmate,52,30,52,107,0,0,kqqrb/kqrrnp
+1.4.0,1.3.1,2f327871bc61,39,white,h2h3 b8c6,45,W,checkmate,22,12,21,15,0,0,kqrrbnppppp/kqrrnpppp
+1.4.0,1.3.1,2f327871bc61,40,black,g1h3 g8f6 b2b3 d7d5,128,W,checkmate,62,23,62,78,0,0,kqnppp/krppp
+1.4.0,1.3.1,2f327871bc61,40,white,g1h3 g8f6 b2b3 d7d5,287,W,checkmate,142,48,141,150,9,12,kq/k
+1.4.0,1.3.1,2f327871bc61,41,black,a2a4 b7b6 e2e3 c8b7 a4a5 b7e4,158,D,insufficient_material,76,19,76,125,0,2,k/k
+1.4.0,1.3.1,2f327871bc61,41,white,a2a4 b7b6 e2e3 c8b7 a4a5 b7e4,100,L,checkmate,47,56,47,124,0,0,kqnpp/kqqqrrnp
+1.4.0,1.3.1,2f327871bc61,42,black,e2e3 g7g6,208,W,checkmate,103,11,103,348,2,6,kqr/kp
+1.4.0,1.3.1,2f327871bc61,42,white,e2e3 g7g6,700,cap,ply_limit,349,47,349,138,270,270,k/kp
+1.4.0,1.3.1,2f327871bc61,43,black,e2e3 c7c6 e3e4 g7g6,32,W,checkmate,14,7,14,5,0,0,kqqrrbbnppppp/kqrrbnnppppp
+1.4.0,1.3.1,2f327871bc61,43,white,e2e3 c7c6 e3e4 g7g6,197,W,checkmate,97,14,96,174,1,5,kqr/k
+1.4.0,1.3.1,2f327871bc61,44,black,h2h4 a7a6 g2g4 b8c6 c2c4 c6e5,178,W,checkmate,86,30,86,58,1,4,kq/k
+1.4.0,1.3.1,2f327871bc61,44,white,h2h4 a7a6 g2g4 b8c6 c2c4 c6e5,114,D,insufficient_material,54,8,54,128,0,0,k/k
+1.4.0,1.3.1,2f327871bc61,45,black,b2b4 e7e6,161,D,stalemate,79,73,80,177,0,1,kpp/kqqbp
+1.4.0,1.3.1,2f327871bc61,45,white,b2b4 e7e6,601,D,insufficient_material,300,146,299,88,130,152,k/k
+1.4.0,1.3.1,2f327871bc61,46,black,b1a3 b8c6 a3b5 f7f6,264,W,checkmate,130,14,130,193,16,21,kq/k
+1.4.0,1.3.1,2f327871bc61,46,white,b1a3 b8c6 a3b5 f7f6,700,cap,ply_limit,348,65,348,102,245,253,k/kp
+1.4.0,1.3.1,2f327871bc61,47,black,a2a3 b8a6 b2b4 g7g5 e2e4 b7b6,30,W,checkmate,12,5,12,13,0,0,kqrrbnppppppp/kqrrbnnpppp
+1.4.0,1.3.1,2f327871bc61,47,white,a2a3 b8a6 b2b4 g7g5 e2e4 b7b6,83,W,checkmate,39,25,38,90,0,0,krbppppp/krpppp
+1.4.0,1.3.1,2f327871bc61,48,black,g1h3 h7h6,200,W,checkmate,99,16,99,303,0,5,kq/k
+1.4.0,1.3.1,2f327871bc61,48,white,g1h3 h7h6,215,W,checkmate,107,35,106,288,3,2,kqp/k
+1.4.0,1.3.1,2f327871bc61,49,black,d2d3 c7c6 b1c3 b7b6,232,W,checkmate,114,41,114,168,3,9,kq/k
+1.4.0,1.3.1,2f327871bc61,49,white,d2d3 c7c6 b1c3 b7b6,159,D,insufficient_material,78,26,77,58,0,3,kb/kb
+1.5.0,1.4.0,acee8cbab7dc,0,black,h2h4 g8f6,124,W,checkmate,61,15,61,67,0,0,krr/k
+1.5.0,1.4.0,acee8cbab7dc,0,white,h2h4 g8f6,81,W,checkmate,40,4,39,58,0,0,kqrbpppp/kqpp
+1.5.0,1.4.0,acee8cbab7dc,1,black,a2a3 b7b6 d2d4 c7c5,130,W,checkmate,63,33,63,43,0,0,kqp/k
+1.5.0,1.4.0,acee8cbab7dc,1,white,a2a3 b7b6 d2d4 c7c5,187,W,checkmate,92,21,91,94,0,1,kqnp/k
+1.5.0,1.4.0,7bd1f1607654,2,black,g1h3 g7g5 b2b3 e7e5 e2e4 c7c5,168,D,insufficient_material,81,23,81,14,2,8,k/k
+1.5.0,1.4.0,7bd1f1607654,2,white,g1h3 g7g5 b2b3 e7e5 e2e4 c7c5,549,W,checkmate,272,250,271,120,83,154,kq/k
+1.5.0,1.4.0,acee8cbab7dc,3,black,g2g4 c7c5,156,W,checkmate,77,9,77,106,0,4,kq/k
+1.5.0,1.4.0,acee8cbab7dc,3,white,g2g4 c7c5,70,L,checkmate,34,13,34,21,0,0,krppp/kqpppp
+1.5.0,1.4.0,acee8cbab7dc,4,black,f2f3 g8h6 a2a4 d7d6,230,W,checkmate,113,54,113,102,4,28,kq/k
+1.5.0,1.4.0,acee8cbab7dc,4,white,f2f3 g8h6 a2a4 d7d6,108,L,checkmate,52,26,52,34,0,1,k/kqppp
+1.5.0,1.4.0,acee8cbab7dc,5,black,e2e3 h7h6 d2d3 g7g6 d1d2 d7d6,260,W,checkmate,127,57,127,98,0,11,kq/k
+1.5.0,1.4.0,acee8cbab7dc,5,white,e2e3 h7h6 d2d3 g7g6 d1d2 d7d6,81,W,checkmate,38,3,37,14,0,0,kqrnppp/krpp
+1.5.0,1.4.0,acee8cbab7dc,6,black,g1f3 d7d5,244,W,checkmate,121,28,121,141,0,4,kq/k
+1.5.0,1.4.0,acee8cbab7dc,6,white,g1f3 d7d5,167,W,checkmate,83,38,82,112,0,2,krn/k
+1.5.0,1.4.0,acee8cbab7dc,7,black,b2b4 h7h5 e2e4 e7e5,94,W,checkmate,45,14,45,29,0,0,kqqr/k
+1.5.0,1.4.0,acee8cbab7dc,7,white,b2b4 h7h5 e2e4 e7e5,181,W,checkmate,89,49,88,107,0,15,kqp/k
+1.5.0,1.4.0,acee8cbab7dc,8,black,h2h3 h7h6 a2a3 a7a6 g2g4 b7b6,236,W,checkmate,115,27,115,120,0,19,krp/k
+1.5.0,1.4.0,acee8cbab7dc,8,white,h2h3 h7h6 a2a3 a7a6 g2g4 b7b6,85,W,checkmate,40,10,39,62,0,0,kqrrbnpp/kpp
+1.5.0,1.4.0,acee8cbab7dc,9,black,e2e4 g7g6,205,L,checkmate,101,29,102,61,1,5,k/kq
+1.5.0,1.4.0,acee8cbab7dc,9,white,e2e4 g7g6,109,W,checkmate,54,18,53,28,0,0,kqrp/kppp
+1.5.0,1.4.0,7bd1f1607654,10,black,d2d3 b7b6 c2c4 c8b7,167,L,checkmate,81,32,82,13,34,36,krp/kqr
+1.5.0,1.4.0,acee8cbab7dc,10,white,d2d3 b7b6 c2c4 c8b7,99,W,checkmate,48,13,47,19,0,0,kqqr/kqnp
+1.5.0,1.4.0,acee8cbab7dc,11,black,f2f4 c7c6 g1f3 f7f6 f4f5 d8c7,145,D,insufficient_material,69,40,70,24,0,0,k/kb
+1.5.0,1.4.0,acee8cbab7dc,11,white,f2f4 c7c6 g1f3 f7f6 f4f5 d8c7,155,W,checkmate,75,15,74,74,0,0,kq/k
+1.5.0,1.4.0,acee8cbab7dc,12,black,a2a3 h7h5,98,W,checkmate,48,40,48,7,0,0,kqqqr/kqrbpp
+1.5.0,1.4.0,acee8cbab7dc,12,white,a2a3 h7h5,120,L,checkmate,59,42,59,17,0,0,k/kqp
+1.5.0,1.4.0,acee8cbab7dc,13,black,b1a3 g8h6 g2g3 e7e5,109,D,stalemate,52,15,53,22,0,0,kpp/kqrppp
+1.5.0,1.4.0,acee8cbab7dc,13,white,b1a3 g8h6 g2g3 e7e5,141,W,checkmate,69,31,68,96,0,8,krn/k
+1.5.0,1.4.0,acee8cbab7dc,14,black,g2g4 c7c5 g4g5 g8h6 b1c3 c5c4,134,W,checkmate,64,15,64,48,0,0,kqrpp/kbp
+1.5.0,1.4.0,acee8cbab7dc,14,white,g2g4 c7c5 g4g5 g8h6 b1c3 c5c4,187,W,checkmate,91,33,90,102,0,7,kq/k
+1.5.0,1.4.0,acee8cbab7dc,15,black,g1f3 c7c5,90,W,checkmate,44,10,44,43,0,0,kqrpp/kp
+1.5.0,1.4.0,acee8cbab7dc,15,white,g1f3 c7c5,186,L,checkmate,92,39,92,93,0,3,k/kqp
+1.5.0,1.4.0,7bd1f1607654,16,black,b2b3 d7d5 d2d3 c8d7,246,W,checkmate,121,86,121,76,7,14,kq/k
+1.5.0,1.4.0,acee8cbab7dc,16,white,b2b3 d7d5 d2d3 c8d7,147,W,checkmate,72,5,71,27,0,0,kqrn/k
+1.5.0,1.4.0,acee8cbab7dc,17,black,b2b3 f7f5 f2f3 h7h5 b3b4 f5f4,700,cap,ply_limit,347,259,347,98,40,4,k/kbn
+1.5.0,1.4.0,acee8cbab7dc,17,white,b2b3 f7f5 f2f3 h7h5 b3b4 f5f4,237,W,checkmate,116,40,115,148,0,25,krp/k
+1.5.0,1.4.0,acee8cbab7dc,18,black,a2a3 g7g5,143,D,insufficient_material,70,22,71,114,0,1,k/kn
+1.5.0,1.4.0,7bd1f1607654,18,white,a2a3 g7g5,130,L,checkmate,64,45,64,20,13,14,kpp/kqrrbp
+1.5.0,1.4.0,acee8cbab7dc,19,black,h2h3 g7g6 c2c4 g6g5,81,L,checkmate,38,37,39,16,0,0,krpp/kqbbppp
+1.5.0,1.4.0,acee8cbab7dc,19,white,h2h3 g7g6 c2c4 g6g5,83,W,checkmate,40,8,39,16,0,0,kqqrp/kpp
+1.5.0,1.4.0,acee8cbab7dc,20,black,g1f3 d7d5 f3g5 c8e6 a2a4 g8f6,176,W,checkmate,85,51,85,74,0,4,krp/k
+1.5.0,1.4.0,acee8cbab7dc,20,white,g1f3 d7d5 f3g5 c8e6 a2a4 g8f6,141,W,checkmate,68,17,67,78,0,4,kqrp/kpp
+1.5.0,1.4.0,acee8cbab7dc,21,black,b2b4 e7e5,72,W,checkmate,35,8,35,38,0,0,kqrbppp/knpp
+1.5.0,1.4.0,acee8cbab7dc,21,white,b2b4 e7e5,183,W,checkmate,91,14,90,66,1,2,kqnpp/k
+1.5.0,1.4.0,acee8cbab7dc,22,black,b2b3 g7g6 d2d3 b7b5,78,W,checkmate,37,24,37,25,0,0,krrbpppp/kqppppp
+1.5.0,1.4.0,acee8cbab7dc,22,white,b2b3 g7g6 d2d3 b7b5,57,W,checkmate,27,13,26,7,0,0,kqqrrpppp/krppp
+1.5.0,1.4.0,acee8cbab7dc,23,black,g1f3 b8c6 c2c4 e7e5 f3d4 g7g5,76,W,checkmate,35,13,35,23,0,0,kqqrnpppp/kbppp
+1.5.0,1.4.0,acee8cbab7dc,23,white,g1f3 b8c6 c2c4 e7e5 f3d4 g7g5,151,W,checkmate,73,24,72,98,0,3,kqrp/k
+1.5.0,1.4.0,acee8cbab7dc,24,black,e2e3 e7e5,116,W,checkmate,57,14,57,47,0,2,kqrp/kpp
+1.5.0,1.4.0,acee8cbab7dc,24,white,e2e3 e7e5,108,L,checkmate,53,28,53,17,0,0,k/kqpp
+1.5.0,1.4.0,acee8cbab7dc,25,black,e2e4 g7g5 f1d3 g8h6,113,L,checkmate,54,26,55,14,0,0,kp/kqqq
+1.5.0,1.4.0,acee8cbab7dc,25,white,e2e4 g7g5 f1d3 g8h6,203,W,checkmate,100,34,99,104,0,1,kq/k
+1.5.0,1.4.0,acee8cbab7dc,26,black,a2a4 b8a6 b2b3 e7e6 c2c4 b7b5,101,L,checkmate,47,29,48,39,0,0,krrp/kqq
+1.5.0,1.4.0,acee8cbab7dc,26,white,a2a4 b8a6 b2b3 e7e6 c2c4 b7b5,111,W,checkmate,53,17,52,70,0,1,kqrn/k
+1.5.0,1.4.0,acee8cbab7dc,27,black,a2a4 c7c5,260,W,checkmate,129,46,129,195,0,46,krn/k
+1.5.0,1.4.0,acee8cbab7dc,27,white,a2a4 c7c5,122,L,checkmate,60,39,60,25,0,0,k/kqqp
+1.5.0,1.4.0,acee8cbab7dc,28,black,e2e3 g8f6 g2g4 g7g5,126,W,checkmate,61,13,61,30,0,1,kqrp/k
+1.5.0,1.4.0,acee8cbab7dc,28,white,e2e3 g8f6 g2g4 g7g5,58,L,checkmate,27,10,27,22,0,0,krpppppp/kqbppppp
+1.5.0,1.4.0,acee8cbab7dc,29,black,e2e4 c7c6 d2d3 f7f6 c1h6 f6f5,232,W,checkmate,113,41,113,186,0,26,krnn/k
+1.5.0,1.4.0,acee8cbab7dc,29,white,e2e4 c7c6 d2d3 f7f6 c1h6 f6f5,121,W,checkmate,58,13,57,86,0,0,kqrp/kp
+1.5.0,1.4.0,acee8cbab7dc,30,black,b1a3 f7f5,89,L,checkmate,43,12,44,29,0,1,kqppp/kqrppp
+1.5.0,1.4.0,acee8cbab7dc,30,white,b1a3 f7f5,43,W,checkmate,21,8,20,20,0,0,kqrrbnppppppp/krrnppp
+1.5.0,1.4.0,acee8cbab7dc,31,black,h2h3 b7b5 b1c3 e7e6,227,L,checkmate,111,88,112,15,4,9,k/kqpp
+1.5.0,1.4.0,acee8cbab7dc,31,white,h2h3 b7b5 b1c3 e7e6,79,W,checkmate,38,28,37,40,0,0,kqqrrpp/kqrpp
+1.5.0,1.4.0,7bd1f1607654,32,black,a2a4 c7c5 a1a2 b8c6 e2e3 f7f6,700,cap,ply_limit,347,66,347,10,303,303,kn/kqrppp
+1.5.0,1.4.0,acee8cbab7dc,32,white,a2a4 c7c5 a1a2 b8c6 e2e3 f7f6,171,D,insufficient_material,83,17,82,66,0,2,k/k
+1.5.0,1.4.0,acee8cbab7dc,33,black,f2f3 b8a6,107,L,checkmate,52,23,53,8,0,1,kp/kqrpp
+1.5.0,1.4.0,acee8cbab7dc,33,white,f2f3 b8a6,261,W,checkmate,130,35,129,155,1,11,kqp/k
+1.5.0,1.4.0,7bd1f1607654,34,black,f2f3 b7b6 f3f4 c7c5,448,W,checkmate,222,108,222,119,100,127,kq/k
+1.5.0,1.4.0,acee8cbab7dc,34,white,f2f3 b7b6 f3f4 c7c5,211,W,checkmate,104,60,103,66,0,3,krbp/k
+1.5.0,1.4.0,acee8cbab7dc,35,black,c2c3 g7g5 e2e3 f8g7 f1a6 g5g4,101,L,checkmate,47,33,48,11,0,0,kqr/kqqrnpp
+1.5.0,1.4.0,7bd1f1607654,35,white,c2c3 g7g5 e2e3 f8g7 f1a6 g5g4,181,W,checkmate,88,40,87,129,4,16,kqrpp/kp
+1.5.0,1.4.0,acee8cbab7dc,36,black,d2d3 d7d6,60,W,checkmate,29,6,29,14,0,0,kqrbppp/krrbpp
+1.5.0,1.4.0,acee8cbab7dc,36,white,d2d3 d7d6,51,W,checkmate,25,2,24,9,0,0,krbnppppp/krnpppppp
+1.5.0,1.4.0,acee8cbab7dc,37,black,g2g4 c7c6 c2c4 a7a5,93,L,checkmate,44,17,45,12,0,0,krpp/kqrbp
+1.5.0,1.4.0,acee8cbab7dc,37,white,g2g4 c7c6 c2c4 a7a5,142,L,checkmate,69,62,69,21,0,1,k/kqpp
+1.5.0,1.4.0,acee8cbab7dc,38,black,g1f3 b8a6 d2d4 g7g6 e2e4 f7f5,174,W,checkmate,84,33,84,62,0,2,kq/k
+1.5.0,1.4.0,acee8cbab7dc,38,white,g1f3 b8a6 d2d4 g7g6 e2e4 f7f5,58,L,checkmate,26,14,26,22,0,0,krrppp/kqrrppp
+1.5.0,1.4.0,acee8cbab7dc,39,black,f2f4 h7h5,29,L,checkmate,13,8,14,13,0,0,kqrbnpppp/kqrrbnppppp
+1.5.0,1.4.0,acee8cbab7dc,39,white,f2f4 h7h5,88,L,checkmate,43,31,43,32,0,0,kpp/kqqr
+1.5.0,1.4.0,acee8cbab7dc,40,black,a2a3 c7c6 b1c3 g7g5,163,D,insufficient_material,79,55,80,33,0,3,k/k
+1.5.0,1.4.0,acee8cbab7dc,40,white,a2a3 c7c6 b1c3 g7g5,215,W,checkmate,106,36,105,223,0,14,krnnn/k
+1.5.0,1.4.0,acee8cbab7dc,41,black,b2b4 b7b5 b1a3 g8h6 h2h4 b8c6,63,L,checkmate,28,19,29,5,0,0,kqqrrppp/kqqrpp
+1.5.0,1.4.0,acee8cbab7dc,41,white,b2b4 b7b5 b1a3 g8h6 h2h4 b8c6,115,W,checkmate,55,22,54,45,0,0,kqr/kqb
+1.5.0,1.4.0,acee8cbab7dc,42,black,g1f3 g7g6,116,W,checkmate,57,13,57,57,0,2,kqrp/kp
+1.5.0,1.4.0,acee8cbab7dc,42,white,g1f3 g7g6,83,W,checkmate,41,8,40,30,0,0,kqbppp/krrppp
+1.5.0,1.4.0,acee8cbab7dc,43,black,g1h3 b7b5 b1c3 c8b7,51,L,checkmate,23,6,24,11,0,0,kqppp/krrbpp
+1.5.0,1.4.0,acee8cbab7dc,43,white,g1h3 b7b5 b1c3 c8b7,94,L,checkmate,45,16,45,38,0,1,krbp/kqrpp
+1.5.0,1.4.0,acee8cbab7dc,44,black,b1c3 e7e5 h2h3 h7h6 e2e3 b8c6,100,W,checkmate,47,12,47,44,0,0,kqrpp/kbppp
+1.5.0,1.4.0,acee8cbab7dc,44,white,b1c3 e7e5 h2h3 h7h6 e2e3 b8c6,185,W,checkmate,90,16,89,115,0,5,kq/k
+1.5.0,1.4.0,acee8cbab7dc,45,black,g1h3 e7e5,164,W,checkmate,81,16,81,134,1,3,kqrppp/k
+1.5.0,1.4.0,acee8cbab7dc,45,white,g1h3 e7e5,91,W,checkmate,45,3,44,58,0,0,kqqppp/krppp
+1.5.0,1.4.0,acee8cbab7dc,46,black,b2b3 d7d6 c1b2 c8d7,97,L,checkmate,46,54,47,20,0,1,kp/kqrbpp
+1.5.0,1.4.0,acee8cbab7dc,46,white,b2b3 d7d6 c1b2 c8d7,119,W,checkmate,58,13,57,85,0,1,kqrppp/kp
+1.5.0,1.4.0,acee8cbab7dc,47,black,f2f3 a7a6 h2h3 g8h6 b1a3 e7e6,107,L,checkmate,50,22,51,9,1,0,kppp/kqppp
+1.5.0,1.4.0,acee8cbab7dc,47,white,f2f3 a7a6 h2h3 g8h6 b1a3 e7e6,119,W,checkmate,57,23,56,21,0,0,kqqnp/krp
+1.5.0,1.4.0,acee8cbab7dc,48,black,g2g4 a7a6,230,W,checkmate,114,14,114,175,3,19,krrp/k
+1.5.0,1.4.0,acee8cbab7dc,48,white,g2g4 a7a6,131,D,insufficient_material,65,27,64,34,0,1,k/k
+1.5.0,1.4.0,acee8cbab7dc,49,black,e2e4 f7f5 b2b3 g8h6,93,L,checkmate,44,35,45,39,0,0,kpp/krpp
+1.5.0,1.4.0,acee8cbab7dc,49,white,e2e4 f7f5 b2b3 g8h6,133,D,stalemate,65,21,64,83,0,1,kqrp/kp
