@@ -1,0 +1,184 @@
+"""Priority level planning after root search (Ciancarini & Gasparro, 2012)."""
+
+from __future__ import annotations
+
+import time
+
+import chess
+
+from darkboard_mcts.belief import BeliefState
+from darkboard_mcts.evaluation import ActionScore
+from darkboard_mcts.evidence import check_direction
+from darkboard_mcts.evidence import last_opponent_move
+from darkboard_mcts.outcome_model import project_move
+
+
+# Gasparro appendices B–C use three candidates. The cutoff is unpublished.
+_MAX_CANDIDATES = 3
+_MARGIN_CP = 25
+
+
+def apply_priority_plan(
+    belief: BeliefState,
+    actions: tuple[str, ...],
+    scores: dict[str, ActionScore],
+    *,
+    deadline: float | None = None,
+) -> tuple[str, ...]:
+    """Prefer a critical reaction or the strongest two-step plan among near ties.
+
+    Scores are backed root estimates in centipawns. Keep the search ordering
+    for ties and retries, and discard an unfinished plan when time runs out.
+    """
+    if len(actions) < 2 or (deadline is not None and time.monotonic() >= deadline):
+        return actions
+    try:
+        board = chess.Board(belief.visible_fen)
+        moves = {uci: chess.Move.from_uci(uci) for uci in actions}
+    except ValueError:
+        return actions
+    color = belief.color
+    board.turn = color
+    king = board.king(color)
+    if (
+        king is None
+        or board.occupied_co[not color]
+        or any(not move or move.drop or board.color_at(move.from_square) != color for move in moves.values())
+    ):
+        return actions
+
+    event = last_opponent_move(belief)
+    if event and event.checks:
+        # The announcement identifies a line, not the checker's square. Retain
+        # both directions and all fallback attempts if a probe is rejected.
+        result = tuple(sorted(actions, key=lambda uci: not _can_evade(board, king, moves[uci], event.checks)))
+        return actions if deadline is not None and time.monotonic() >= deadline else result
+
+    if actions[0] not in scores:
+        return actions
+    best = max(scores[uci].score for uci in actions if uci in scores)
+    candidates = [
+        uci
+        for uci in actions
+        if uci in scores and scores[uci].legal_probability > 0 and scores[uci].score >= best - _MARGIN_CP
+    ]
+    if not candidates or candidates[0] != actions[0]:
+        return actions
+    for uci in candidates:
+        move = moves[uci]
+        pawn = board.piece_type_at(move.from_square) == chess.PAWN
+        diagonal = chess.square_file(move.from_square) != chess.square_file(move.to_square)
+        recapture = (
+            event
+            and move.to_square == event.capture_square
+            and (scores[uci].capture_probability > 0 or not belief.observed_referee_log_size)
+            and (not pawn or diagonal)
+        )
+        pawn_try = event and event.pawn_tries and pawn and diagonal
+        if move.promotion or recapture or pawn_try:
+            if deadline is not None and time.monotonic() >= deadline:
+                return actions
+            return _first(actions, uci)
+
+    top = scores[actions[0]]
+    if (
+        max(top.check_probability, top.capture_probability) >= 0.5
+        or (belief.ply <= 1 and event is None)
+        or not (board.pawns or any(belief.opponent_pawns))
+    ):
+        return actions
+    shortlist = [uci for uci in candidates if scores[uci].legal_probability >= 0.5][:_MAX_CANDIDATES]
+    if len(shortlist) < 2 or shortlist[0] != actions[0]:
+        return actions
+
+    blockers = sum(
+        chess.BB_SQUARES[sq]
+        for sq in chess.SQUARES
+        if belief.opponent_king[sq] + belief.opponent_pawns[sq] + belief.opponent_pieces[sq] >= 0.5
+    )
+    ratings = {}
+    for uci in shortlist:
+        move = moves[uci]
+        # The second move tests a possible formation. Only the first action
+        # can be sent to the referee, and the opponent's reply is unknown.
+        projected = project_move(board, move)
+        cleared = chess.between(move.from_square, move.to_square) | chess.BB_SQUARES[move.to_square]
+        if board.is_queenside_castling(move):
+            cleared |= chess.BB_SQUARES[chess.square(1, chess.square_rank(move.from_square))]
+        remaining = blockers & ~cleared
+        rating = _goals(projected, remaining)
+        for follow in projected.generate_pseudo_legal_moves():
+            if deadline is not None and time.monotonic() >= deadline:
+                return actions
+            if follow.from_square == move.to_square and follow.to_square == move.from_square:
+                continue
+            path = chess.between(follow.from_square, follow.to_square) | chess.BB_SQUARES[follow.to_square]
+            if path & remaining:
+                continue
+            projected.push(follow)
+            rating += _goals(projected, remaining)
+            projected.pop()
+        ratings[uci] = rating
+
+    if deadline is not None and time.monotonic() >= deadline:
+        return actions
+    return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _first(actions: tuple[str, ...], uci: str) -> tuple[str, ...]:
+    index = actions.index(uci)
+    return (uci, *actions[:index], *actions[index + 1 :])
+
+
+def _can_evade(board: chess.Board, king: int, move: chess.Move, checks: tuple[str, ...]) -> bool:
+    target = move.to_square
+    if move.from_square == king:
+        return chess.square_distance(king, target) == 1
+    if len(checks) > 1 or checks == ("CHECK_DOUBLE",):
+        return False
+    if check_direction(target, king) in checks and not chess.between(king, target) & board.occupied:
+        return True
+    # The en passant target differs from the square of the checking pawn.
+    if board.piece_type_at(move.from_square) == chess.PAWN and chess.square_rank(target) == (5 if board.turn else 2):
+        captured = target + (-8 if board.turn else 8)
+        return (
+            abs(chess.square_file(move.from_square) - chess.square_file(target)) == 1
+            and chess.BB_PAWN_ATTACKS[not board.turn][captured] & chess.BB_SQUARES[king] != 0
+            and check_direction(captured, king) in checks
+        )
+    return False
+
+
+def _goals(board: chess.Board, blockers: int) -> int:
+    """Rate friendly connections and destinations reachable in concert.
+
+    Gasparro appendix C awards activity for each shared destination. The
+    PlanExtractor goal list is unpublished except for RookToRook = 4 (§5.3).
+    """
+    cover = [0] * 7
+    occupied = board.occupied | blockers
+    for sq in chess.scan_forward(board.occupied & ~board.kings):
+        piece = board.piece_type_at(sq)
+        if piece in (chess.PAWN, chess.KNIGHT):
+            cover[piece] |= board.attacks_mask(sq)
+        else:
+            if piece in (chess.BISHOP, chess.QUEEN):
+                cover[piece] |= chess.BB_DIAG_ATTACKS[sq][occupied & chess.BB_DIAG_MASKS[sq]]
+            if piece in (chess.ROOK, chess.QUEEN):
+                cover[piece] |= chess.BB_FILE_ATTACKS[sq][occupied & chess.BB_FILE_MASKS[sq]]
+                cover[piece] |= chess.BB_RANK_ATTACKS[sq][occupied & chess.BB_RANK_MASKS[sq]]
+    pawns, knights, bishops, rooks, queens = cover[1:6]
+    return (
+        4 * bool(rooks & board.rooks)
+        + 2 * bool(rooks & board.queens)
+        + bool((bishops | knights) & board.queens)
+        + bool(knights & board.bishops)
+        + bool(bishops & board.knights)
+        + bool(pawns & board.bishops)
+        + bool(pawns & board.knights)
+        + bool(pawns & board.pawns)
+        + (bishops & knights & ~occupied).bit_count()
+        + (bishops & rooks & ~occupied).bit_count()
+        + (bishops & queens & ~occupied).bit_count()
+        + (rooks & queens & ~occupied).bit_count()
+    )

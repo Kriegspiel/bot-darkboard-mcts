@@ -51,8 +51,8 @@ def test_mcts_builds_public_outcome_tree_levels() -> None:
 
     assert result.iterations == 12
     assert action.visits == 12
-    assert {"capture", "quiet"} & set(action.own_outcomes)
-    capture = action.own_outcomes.get("capture")
+    assert set(action.own_outcomes) == {"capture_check"}
+    capture = action.own_outcomes.get("capture_check")
     assert capture is not None
     assert "quiet" in capture.opponent_outcomes
 
@@ -94,11 +94,11 @@ def test_mcts_config_reads_env_and_clamps_budget() -> None:
     assert config.seed == 42
 
 
-def test_mcts_defaults_to_value_selection() -> None:
+def test_mcts_defaults_to_visit_selection() -> None:
     with patch.dict("os.environ", {}, clear=True):
         config = MCTSConfig.from_env()
 
-    assert config.selection_rule == "value"
+    assert config.selection_rule == "visits"
 
 
 def test_mcts_legal_leaf_branches_include_endgame_urgency() -> None:
@@ -119,3 +119,119 @@ def test_mcts_legal_leaf_branches_include_endgame_urgency() -> None:
 
     assert score.endgame_urgency > 0
     assert capture.value >= score.endgame_urgency
+
+
+def test_leaf_integrates_every_capture_class_once_even_for_rare_events():
+    # Both classes on a3 are possible. The black pawn on b4 is the only
+    # attacker and can take the rook. No trial count is needed for this sum.
+    from dataclasses import replace
+    import pytest
+
+    pawns = list(matrix(chess.A3, 0.01))
+    pawns[chess.B4] = 0.99
+    belief = BeliefState(
+        chess.WHITE,
+        "8/8/8/8/8/8/8/R6K w - - 0 1",
+        ("a1a3",),
+        opponent_pawns=tuple(pawns),
+        opponent_pieces=matrix(chess.A3, 0.02),
+    )
+    for seed in (0, 22, 9999):
+        r = search(belief, config=MCTSConfig(max_iterations=1, seed=seed))
+        node = r.root.children["a1a3"]
+        own = node.own_outcomes
+        assert set(own) == {"pawn_capture", "capture", "quiet"}
+        assert own["pawn_capture"].probability == pytest.approx(0.01)
+        assert own["capture"].probability == pytest.approx(0.02)
+        assert own["capture"].opponent_outcomes["capture_a3"].probability == pytest.approx(0.99)
+        assert own["quiet"].opponent_outcomes["capture_a3"].probability == pytest.approx(0.10)
+        expected = own["quiet"].value + 0.01 * 100 + 0.02 * 360 - 500 * (0.03 * 0.99 + 0.97 * 0.10)
+        assert node.value == pytest.approx(expected)
+        assert r.root.best_value == node.value
+    # The loss of a newly captured piece cannot generate a phantom reply.
+    unprotected = replace(belief, opponent_pawns=matrix(chess.A3, 0.01))
+    node = search(unprotected, config=MCTSConfig(max_iterations=1)).root.children["a1a3"]
+    assert all(set(own.opponent_outcomes) == {"quiet"} for own in node.own_outcomes.values())
+
+
+def test_response_distribution_accounts_for_check_and_every_exposed_man():
+    import pytest
+
+    pawns = list(matrix(chess.B4, 1.0))
+    pawns[chess.G4] = 0.5
+    belief = BeliefState(
+        chess.WHITE,
+        "8/8/8/8/8/7N/8/R5K1 w - - 0 1",
+        ("a1a3",),
+        opponent_king=matrix(chess.E3, 0.5),
+        opponent_pawns=tuple(pawns),
+    )
+    action = search(belief, config=MCTSConfig(max_iterations=1)).root.children["a1a3"]
+    assert set(action.own_outcomes) == {"quiet", "check"}
+    assert sum(o.probability for o in action.own_outcomes.values()) == pytest.approx(1)
+    for own in action.own_outcomes.values():
+        assert set(own.opponent_outcomes) == {"quiet", "capture_a3", "capture_h3"}
+        assert sum(r.probability for r in own.opponent_outcomes.values()) == pytest.approx(1)
+    checking = action.own_outcomes["check"].opponent_outcomes
+    assert checking["capture_a3"].probability == pytest.approx(0.30)
+    assert checking["capture_h3"].probability == pytest.approx(0.07)
+    quiet = action.own_outcomes["quiet"].opponent_outcomes
+    assert quiet["capture_a3"].probability == pytest.approx(2 * quiet["capture_h3"].probability)
+
+
+def test_illegal_attempt_leaves_turn_and_projection_intact_and_cannot_repeat():
+    belief = BeliefState(chess.WHITE, "8/8/8/8/8/8/3P4/7K w - - 0 1", ("d2e3", "d2c3"))
+    result = search(belief, config=MCTSConfig(max_iterations=10))
+    assert not result.used_fallback
+    for uci, node in result.root.children.items():
+        assert set(node.own_outcomes) == {"illegal"}
+        replies = node.own_outcomes["illegal"].opponent_outcomes
+        assert set(replies) == {"retry"}
+        retry = replies["retry"].continuation
+        assert retry.belief.ply == belief.ply
+        assert retry.belief.visible_fen == belief.visible_fen
+        assert set(retry.children) == set(belief.legal_actions) - {uci}
+        assert retry.belief.legal_actions == tuple(retry.children)
+
+
+def test_tree_grows_and_backs_up_best_decision_without_resampling_the_leaf():
+    import pytest
+    from darkboard_mcts.mcts import CONTINUATION_DISCOUNT
+
+    belief = BeliefState(chess.WHITE, "8/8/8/8/8/8/8/R6K w - - 0 1", ("a1a2", "a1a2"))
+    result = search(belief, config=MCTSConfig(max_iterations=25))
+    assert result.actions == ("a1a2",)
+    action = result.root.children["a1a2"]
+    own = action.own_outcomes["quiet"]
+    reply = own.opponent_outcomes["quiet"]
+    child = reply.continuation
+    assert reply.visits == child.visits == 24
+    assert child.belief.ply == 3
+    assert child.board.piece_at(chess.A2) == chess.Piece(chess.ROOK, chess.WHITE)
+    assert chess.Board(belief.visible_fen).piece_at(chess.A1)
+    assert child.best_value == max(c.value for c in child.children.values())
+    assert any(c.visits > 1 for c in child.children.values())
+    assert action.value == pytest.approx(own.value + CONTINUATION_DISCOUNT * child.best_value)
+
+
+def test_hypothetical_pawn_captures_cover_all_promotions_and_stay_inside_tree():
+    from darkboard_mcts.mcts import _future_moves
+
+    belief = BeliefState(chess.BLACK, "7k/8/8/8/8/8/3p4/8 b - - 0 1", ("d2d1b",), opponent_pieces=matrix(chess.E1, 1.0))
+    moves = _future_moves(belief, chess.Board(belief.visible_fen), None)
+    assert {m.uci() for m in moves if m.to_square == chess.E1} == {"d2e1" + p for p in "qrbn"}
+    assert not any(m.to_square == chess.C1 for m in moves)
+    result = search(belief, config=MCTSConfig(max_iterations=20))
+    assert not result.used_fallback
+    assert result.actions == belief.legal_actions
+
+
+def test_zero_time_and_expired_budget_keep_full_fallback_no_partial_order():
+    belief = BeliefState(chess.WHITE, "8/8/8/8/8/8/8/R6K w - - 0 1", ("a1a2", "a1b1", "a1a3"))
+    fallback = tuple(s.uci for s in ranked_action_scores(belief))
+    with patch("darkboard_mcts.mcts.time.monotonic", side_effect=(10, 12, 12)):
+        result = search(belief, config=MCTSConfig(time_budget_seconds=1))
+    assert result.used_fallback
+    assert result.iterations == 0
+    assert result.actions == fallback
+    assert search(belief, config=MCTSConfig(time_budget_seconds=0)).actions == fallback

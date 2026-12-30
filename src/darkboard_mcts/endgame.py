@@ -62,10 +62,10 @@ def evaluate_endgame_urgency(
     if phase <= 0:
         return 0.0
 
-    capture_pressure = max(0.0, outcome.expected_capture_value) * outcome.capture_probability * weights.capture_scale
+    capture_pressure = max(0.0, outcome.expected_capture_value) * weights.capture_scale
     check_pressure = outcome.check_probability * weights.check_scale
     promotion_pressure = _promotion_pressure(belief=belief, move=move, piece=piece, outcome=outcome) * weights.promotion_scale
-    quietness = (1.0 - min(1.0, outcome.capture_probability + outcome.check_probability)) * weights.quiet_penalty
+    quietness = ((1 - outcome.capture_probability) * (1 - outcome.check_probability)) * weights.quiet_penalty
     illegal_pressure = outcome.illegal_probability * weights.illegal_penalty
     adjustment = phase * (capture_pressure + check_pressure + promotion_pressure - quietness - illegal_pressure)
     return _clamp(adjustment, -weights.max_adjustment, weights.max_adjustment)

@@ -1,4 +1,4 @@
-"""Darkboard-inspired Kriegspiel bot research scaffold."""
+"""Darkboard-inspired Wild 16 Kriegspiel bot."""
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.search import choose_action

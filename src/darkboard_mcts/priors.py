@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -51,7 +53,9 @@ class AggregatePriors:
     tactics: dict[str, Any]
 
 
-def opponent_priors(*, visible_fen: str, color: chess.Color, material_summary: dict[str, Any]) -> OpponentPriors:
+def opponent_priors(
+    *, visible_fen: str, color: chess.Color, material_summary: dict[str, Any], opening: bool = False
+) -> OpponentPriors:
     """Build coarse 8x8 probability/count matrices from public state.
 
     The matrices are expected counts, not single-piece probability distributions:
@@ -65,6 +69,23 @@ def opponent_priors(*, visible_fen: str, color: chess.Color, material_summary: d
     opponent_name = "white" if opponent == chess.WHITE else "black"
     remaining, pawns = _opponent_material_counts(opponent=opponent, material_summary=material_summary)
     pieces = max(0, remaining - pawns - 1)
+
+    if opening and board is not None and remaining == 16 and pawns == 8:
+        # Both players know the opening arrangement. Black will also consume
+        # White's first public move event before searching.
+        initial = chess.Board()
+        if board.occupied == initial.occupied_co[color] and all(
+            board.piece_at(sq) == initial.piece_at(sq) for sq in occupied
+        ):
+
+            def starting_row(mask: int) -> tuple[float, ...]:
+                return tuple(float(bool(bb & mask & initial.occupied_co[opponent])) for bb in chess.BB_SQUARES)
+
+            return OpponentPriors(
+                starting_row(initial.kings),
+                starting_row(initial.pawns),
+                starting_row(~(initial.kings | initial.pawns)),
+            )
 
     king_weights = _king_weights(opponent=opponent, occupied=occupied)
     pawn_weights = _pawn_weights(opponent=opponent, occupied=occupied)
@@ -92,11 +113,73 @@ def opponent_priors(*, visible_fen: str, color: chess.Color, material_summary: d
                 _mask_weights(side_priors.pieces, occupied=occupied),
                 blend=learned.blend,
             )
-    return OpponentPriors(
-        king=_normalize(king_weights, 1.0 if remaining > 0 else 0.0),
-        pawns=_normalize(pawn_weights, float(pawns)),
-        pieces=_normalize(piece_weights, float(pieces)),
+    return normalize_occupancy(
+        board,
+        color,
+        (king_weights, pawn_weights, piece_weights),
+        (float(remaining > 0), float(pawns), float(pieces)),
     )
+
+
+def normalize_occupancy(
+    board: chess.Board | None,
+    color: chess.Color,
+    rows: Sequence[Sequence[float]],
+    totals: Sequence[float],
+    *,
+    empty: int = 0,
+    occupied: chess.Square | None = None,
+) -> OpponentPriors:
+    """Fit marginal counts to legal squares, reserving at most one man per square.
+
+    The king and pawns have tighter geometric constraints than the generic
+    pieces, so assign their mass first. A reported square of capture can also
+    be reserved before distributing the remaining probability.
+    """
+    unavailable = empty | (board.occupied if board else 0)
+    own_king = board.king(color) if board else None
+    banned = (
+        unavailable | (chess.BB_KING_ATTACKS[own_king] if own_king is not None else 0),
+        unavailable | chess.BB_BACKRANKS,
+        unavailable,
+    )
+    capacity = [1.0] * 64
+    reserved = [0.0] * 3
+    if occupied is not None and not unavailable & chess.BB_SQUARES[occupied]:
+        weights = [
+            row[occupied] if not mask & chess.BB_SQUARES[occupied] and total > 0 else 0.0
+            for row, mask, total in zip(rows, banned, totals, strict=True)
+        ]
+        mass = sum(weights)
+        if mass:
+            reserved = [min(total, weight / mass) for weight, total in zip(weights, totals, strict=True)]
+            capacity[occupied] = 0.0
+
+    matrices = []
+    for row, total, mask, fixed in zip(rows, totals, banned, reserved, strict=True):
+        value = [0.0] * 64
+        if occupied is not None:
+            value[occupied] = fixed
+        remaining = total - fixed
+        squares = [sq for sq in chess.scan_forward(chess.BB_ALL & ~mask) if capacity[sq] > 0]
+        while remaining > 1e-12 and squares:
+            weight = sum(row[sq] for sq in squares)
+            # A sparse prior or contradicted hypothesis can exhaust its
+            # support. Spread only the excess onto still-possible squares.
+            scale = remaining / (weight or len(squares))
+            full = [sq for sq in squares if (row[sq] if weight else 1.0) * scale > capacity[sq]]
+            if not full:
+                for sq in squares:
+                    value[sq] = (row[sq] if weight else 1.0) * scale
+                    capacity[sq] -= value[sq]
+                break
+            for sq in full:
+                value[sq] = capacity[sq]
+                remaining -= capacity[sq]
+                capacity[sq] = 0.0
+            squares = [sq for sq in squares if capacity[sq] > 0]
+        matrices.append(tuple(value))
+    return OpponentPriors(*matrices)
 
 
 def priors_path() -> Path:
@@ -147,7 +230,7 @@ def _parse_aggregate_priors(payload: Any) -> AggregatePriors:
         raise ValueError(f"unsupported schema_version {schema_value!r}")
     try:
         schema_version = int(schema_value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"unsupported schema_version {schema_value!r}") from exc
     if schema_version != PRIORS_SCHEMA_VERSION:
         raise ValueError(f"unsupported schema_version {payload.get('schema_version')!r}")
@@ -215,9 +298,9 @@ def _parse_weights(value: Any, *, length: int, default: float) -> tuple[float, .
 def _float_value(value: Any, *, default: float, minimum: float, maximum: float) -> float:
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = default
-    return min(maximum, max(minimum, parsed))
+    return min(maximum, max(minimum, parsed)) if math.isfinite(parsed) else default
 
 
 def _visible_board(fen: str) -> chess.Board | None:
@@ -240,13 +323,13 @@ def _opponent_material_counts(*, opponent: chess.Color, material_summary: dict[s
     else:
         pawns = 8 - _bounded_int(pawns_captured, default=0, minimum=0, maximum=8)
         pawns = min(max(0, pawns), remaining)
-    return remaining, pawns
+    return remaining, min(pawns, max(0, remaining - 1))
 
 
 def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = default
     return min(maximum, max(minimum, parsed))
 
@@ -327,13 +410,3 @@ def _apply_pawn_movement(
         rank_index = rank if color == chess.WHITE else 7 - rank
         adjusted.append(value * movement.pawn_rank_weights[rank_index] * movement.pawn_file_weights[file])
     return adjusted
-
-
-def _normalize(weights: list[float], total: float) -> tuple[float, ...]:
-    if total <= 0:
-        return (0.0,) * 64
-    weight_sum = sum(weights)
-    if weight_sum <= 0:
-        return (0.0,) * 64
-    scale = total / weight_sum
-    return tuple(weight * scale for weight in weights)

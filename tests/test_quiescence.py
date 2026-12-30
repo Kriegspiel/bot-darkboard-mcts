@@ -132,3 +132,20 @@ def test_action_scores_include_quiescence_terms() -> None:
     assert score.uci == "d2e3"
     assert score.quiescence_adjustment > 0
     assert score.recapture_chain_value > 0
+
+
+def test_exchange_prefers_cheap_defender_and_reveals_second_defender():
+    from darkboard_mcts.quiescence import exchange_gain
+
+    # Both attackers are generic men. There are two lines of defenders,
+    # with the hidden second rook revealed when the first one recaptures.
+    board = chess.Board("8/8/8/8/3B4/3R4/3R4/7K w - - 0 1")
+    belief = BeliefState(chess.WHITE, board.fen(), ())
+    assert exchange_gain(belief, board, chess.D4, 2) == pytest.approx(360 - 500 + 360)
+    board.remove_piece_at(chess.D2)
+    assert exchange_gain(belief, board, chess.D4, 2) == 0
+    board.set_piece_at(chess.C3, chess.Piece(chess.PAWN, chess.WHITE))
+    assert exchange_gain(belief, board, chess.D4, 2) == pytest.approx(360 - 100 + 360)
+    board.remove_piece_at(chess.D3)
+    board.remove_piece_at(chess.C3)
+    assert exchange_gain(belief, board, chess.D4, 2) == 0

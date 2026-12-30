@@ -20,7 +20,7 @@ def test_opponent_priors_blend_reviewed_aggregate_priors(tmp_path, monkeypatch: 
     priors_path.write_text(
         json.dumps(
             _runtime_priors_payload(
-                pawns=_matrix({chess.D6: 1.0, chess.E6: 1.0}),
+                pawns=[1.0] * 64,
                 movement_file_weights=[1.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 1.0],
             )
         )
@@ -40,7 +40,8 @@ def test_opponent_priors_blend_reviewed_aggregate_priors(tmp_path, monkeypatch: 
     assert sum(priors.pieces) == pytest.approx(7.0)
     assert priors.king[chess.H8] == pytest.approx(1.0)
     assert priors.pawns[chess.D6] > priors.pawns[chess.E6]
-    assert priors.pieces[chess.C8] == pytest.approx(7.0)
+    assert priors.pieces[chess.C8] == pytest.approx(1.0)
+    assert max(map(sum, zip(priors.king, priors.pawns, priors.pieces))) <= 1.0
 
 
 def test_invalid_reviewed_priors_fall_back_to_hand_built(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

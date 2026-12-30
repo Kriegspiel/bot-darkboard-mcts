@@ -1,5 +1,20 @@
 # Release Notes
 
+## 1.4.0 — Referee search and priority planning
+
+- Grow an Approach C search tree across turns. Weight the full modeled
+  outcome set at each new leaf and maximize over available continuations.
+  Root selection defaults to visits. Set `DARKBOARD_MCTS_SELECTION_RULE=value`
+  for value ordering with the new search.
+- Condition the three occupancy maps on movement, check geometry, pawn
+  counts, captures and private retries. Include observation age and exchange
+  sequences in evaluation.
+- Add priority planning and an online search for supported lone-king endings.
+- Reconsider remaining attempts on rejection and limit thinking and retry
+  delays under clock pressure.
+- Update local benchmark projections, seeds and retry handling. Runner
+  version 2 records these changes. Existing checkpoints remain readable.
+
 ## 1.3.1 — Spectator consent
 
 The bot opts in to the human opponent’s spectator setting and individual approvals for each game. Spectating starts off.

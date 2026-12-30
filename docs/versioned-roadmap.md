@@ -310,10 +310,18 @@ Paper coverage:
 - Strengthens the benchmark-driven tuning loop so paper-inspired changes can be
   accepted or rejected on larger samples instead of smoke-test variance.
 
-### `1.3.0+` - optional advanced research
+### `1.4.0` — Referee search and priority planning
+
+The [paper guide](paper-guide.md) describes the current implementation.
+This release replaces the sampled three-layer search with a growing
+decision tree, complete one-step expectations, decision maxima and visit
+selection. It adds directional belief updates, observation age, tactical
+exchange sequences, a priority planner and lone-king search.
+
+### Further research
 
 - Add progressive widening if branching dominates runtime.
-- Add stronger endgame-specific policies if conversion urgency is not enough.
+- Compare online endgame search with independently verified tablebases.
 - Consider a separate metaposition/minimax comparison mode.
 - Consider per-opponent modeling only after explicit privacy, retention, and
   product decisions.
@@ -333,6 +341,8 @@ Paper coverage:
 | aggregate game-log priors | `0.9.0` |
 | paper-style benchmark report | `1.0.0` |
 | benchmark-driven tuning loop | `1.1.0` |
+| exact modeled leaf expectation and deeper decision maxima | `1.4.0` |
+| priority planning and online lone-king search | `1.4.0` |
 
 ## Non-goals Until Explicitly Revisited
 

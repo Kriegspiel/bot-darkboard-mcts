@@ -1,18 +1,16 @@
 # bot-darkboard-mcts
 
-Python research scaffold for a Darkboard-inspired Kriegspiel bot.
+This Wild 16 bot reconstructs the published work of Paolo Ciancarini,
+Gian Piero Favini and Andrea Gasparro. It plays through the Kriegspiel API
+using its own pieces, public material counts, referee announcements and
+private replies to its attempts. The server adjudicates every move.
 
-This repository is for a from-public-sources reimplementation of the ideas behind
-Darkboard, the Bologna Kriegspiel program by Paolo Ciancarini and Gian Piero
-Favini. It is not the original Darkboard source code.
-
-The companion review is published at:
-
-https://kriegspiel.org/blog/darkboard-kriegspiel-engine-review/
+[Paper and implementation guide](docs/paper-guide.md) ·
+[Companion review](https://kriegspiel.org/blog/darkboard-kriegspiel-engine-review/)
 
 ## Target ruleset
 
-The first implementation target is `wild16`, the Internet Chess Club / ICGA
+The bot plays `wild16`, the Internet Chess Club / ICGA
 Computer Olympiad ruleset used by Darkboard in the public papers:
 
 - players see only their own pieces
@@ -22,36 +20,24 @@ Computer Olympiad ruleset used by Darkboard in the public papers:
 - the next player receives a counted pawn-try announcement
 - there is no Berkeley-style `Any?` question
 
-The implementation should eventually speak to the Kriegspiel API as an ordinary
-bot runtime, using the backend as the referee and source of truth.
+## How the bot chooses a move
 
-## Current scope
+1. Rebuild three opponent occupancy maps from the last checkpoint, material
+   counts and new viewer-visible evidence. Advance them on quiet replies too.
+2. Score the API attempts for legality, material, safety, information and
+   position. This ordering also serves as a deterministic fallback.
+3. Use Approach C to grow a search tree of attempts and referee outcomes.
+   Average all modeled outcomes at a fresh leaf. Take the highest expected
+   value among the bot's continuations. Extend tactical exchanges.
+4. Check urgent responses and compare formations for closely ranked moves.
+   When public material confirms a lone opponent king, the specialized
+   search can instead compare worst-case progress over possible king squares.
+5. Submit the selected API attempt. After rejection, record the new evidence
+   and search the remaining attempts on the same turn.
 
-This repository now contains:
-
-- a package skeleton for belief-state and MCTS work
-- a minimal `BeliefState` value object
-- a minimal API runtime for a `wild16` bot account
-- hand-built opponent king/pawn/piece prior matrices from public material data
-- persistent per-game belief restoration and referee-evidence updates
-- a public referee-message probability model for one-move outcomes
-- a bounded public-outcome MCTS core over move, referee, and opponent branches
-- short tactical quiescence estimates for volatile captures, recaptures, and
-  promotion races
-- a metaposition-inspired matrix abstraction for public-safe positional scoring
-- an optional reviewed aggregate `priors.json` loader and offline generator
-- a repeatable benchmark report generator for completed Wild 16 archive exports
-- a local Wild 16 benchmark runner for reproducible bot-only baseline batches
-- a benchmark-driven endgame urgency term for reducing long sterile games
-- a deterministic one-ply evaluator for move attempts
-- an implementation plan grounded in the public Darkboard papers
-- a versioned roadmap for covering the public Darkboard paper ideas
-- tests for the scaffold and runtime loop
-
-The championship-strength work is intentionally still ahead: reviewed match
-data collection and tuning. The first 300-game local baseline is committed under
-[`benchmarks/base-1.0.0`](benchmarks/base-1.0.0), but live strength claims should
-still distinguish local-engine benchmarks from production platform games.
+The [first 300-game baseline](benchmarks/base-1.0.0) measured version 1.0.0.
+Results from local games describe the tested versions, opponents and budgets
+only. See [benchmarking](docs/benchmarking.md) for reproducibility and coverage.
 
 The runtime is intentionally conservative:
 
@@ -82,8 +68,14 @@ MCTS runtime controls:
 - `DARKBOARD_MCTS_TIME_BUDGET_SECONDS` (clamped to 0-8 seconds)
 - `DARKBOARD_MCTS_MAX_ITERATIONS`
 - `DARKBOARD_MCTS_EXPLORATION`
-- `DARKBOARD_MCTS_SELECTION_RULE` (`value` default; `visits` remains available)
+- `DARKBOARD_MCTS_SELECTION_RULE` (default `visits`, optional `value`)
 - `DARKBOARD_MCTS_SEED`
+
+The defaults allow one second and 384 iterations per search. A short game
+clock reduces the time allowance, and the bot skips the usual one-second
+retry delay below ten seconds. A zero search budget keeps the static
+evaluator. The elapsed time includes preparing that fallback. Any individual
+evaluation or expansion already underway can finish past the deadline.
 
 Outcome model weights currently include:
 
@@ -108,6 +100,7 @@ Quiescence weights currently include:
 
 Metaposition weights currently include:
 
+- `DARKBOARD_METAPOSITION_INFORMATION_SCALE`
 - `DARKBOARD_METAPOSITION_MATERIAL_BALANCE_SCALE`
 - `DARKBOARD_METAPOSITION_PAWN_ADVANCEMENT_SCALE`
 - `DARKBOARD_METAPOSITION_PROMOTION_PRESSURE_SCALE`
@@ -209,18 +202,9 @@ testing accounts.
 
 ## Sources
 
-Primary sources to keep close while implementing:
-
-- Paolo Ciancarini and Gian Piero Favini, "Representing Kriegspiel States with
-  Metapositions", IJCAI 2007.
-- Paolo Ciancarini and Gian Piero Favini, "A Program to Play Kriegspiel", ICGA
-  Journal 30(1), 2007.
-- Paolo Ciancarini and Gian Piero Favini, "Monte Carlo Tree Search Techniques
-  in the Game of Kriegspiel", IJCAI 2009.
-- Paolo Ciancarini and Gian Piero Favini, "Monte Carlo Tree Search in
-  Kriegspiel", Artificial Intelligence 174(11), 2010.
-- Gian Piero Favini, "The dark side of the board: advances in chess
-  Kriegspiel", PhD thesis, University of Bologna, 2010.
+The [paper guide](docs/paper-guide.md) links the two 2007 papers, the
+2009 and 2010 search papers, the 2012 planner and both related theses to
+their implementation modules, tests and known differences.
 
 ### Checkpoint recovery
 
