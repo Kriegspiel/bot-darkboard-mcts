@@ -66,13 +66,13 @@ def evaluate_quiescence(
     weights = weights or QuiescenceWeights.from_env()
     landed_value = _landed_piece_value(move=move, piece=piece)
     event_capture_value = _event_capture_value(outcome)
-    capture_chain_value = _capture_chain_value(
+    capture_chain_value = outcome.legal_probability * _capture_chain_value(
         outcome=outcome,
         landed_value=landed_value,
         event_capture_value=event_capture_value,
         weights=weights,
     )
-    recapture_chain_value = _recapture_chain_value(
+    recapture_chain_value = outcome.legal_probability * _recapture_chain_value(
         outcome=outcome,
         move=move,
         latest_capture_square=latest_capture_square,
@@ -86,9 +86,7 @@ def evaluate_quiescence(
         * weights.immediate_loss_scale
     )
     checking_piece_vulnerability = (
-        outcome.checking_piece_vulnerability
-        * landed_value
-        * weights.checking_piece_vulnerability_scale
+        outcome.checking_piece_vulnerability * landed_value * weights.checking_piece_vulnerability_scale
     )
     promotion_race_bonus = _promotion_race_bonus(
         belief=belief,
@@ -234,3 +232,39 @@ def _passed_pawn_file_bonus(board: chess.Board, *, belief: BeliefState, square: 
 
 def _clamp(value: float, minimum: float, maximum: float) -> float:
     return min(maximum, max(minimum, value))
+
+
+def exchange_gain(belief: BeliefState, board: chess.Board, target: int, pressure: float) -> float:
+    """Expected recovery after losing the man on target (AI 2010, Fig. 9).
+
+    Try the least costly available defender, then expose x-ray defenders.
+    At each turn we may decline an unprofitable exchange. The opposing
+    capturer's type is hidden, so infer its value from the attack sources.
+    """
+    attackers = board.attackers_mask(belief.color, target) & ~board.kings
+    if not attackers or pressure <= 0:
+        return 0.0
+    pawns = sum(belief.opponent_pawns[sq] for sq in chess.scan_forward(chess.BB_PAWN_ATTACKS[belief.color][target]))
+    pieces = max(0.0, pressure - pawns)
+    gain = (pawns * PIECE_VALUES[chess.PAWN] + pieces * GENERIC_OPPONENT_PIECE_VALUE) / pressure
+    occupied = board.occupied
+    sequence = []
+    for depth in range(3):
+        if not attackers:
+            break
+        source = min(chess.scan_forward(attackers), key=lambda sq: (PIECE_VALUES[board.piece_type_at(sq)], sq))
+        clear = 1.0
+        for sq in chess.scan_forward(chess.between(source, target)):
+            clear *= max(0.0, 1 - belief.opponent_king[sq] - belief.opponent_pawns[sq] - belief.opponent_pieces[sq])
+        # One attacking man has already moved onto target. Only the remaining
+        # expected attackers can retaliate in the next exchange.
+        reply = min(1.0, max(0.0, pawns + pieces - depth - 1.0))
+        sequence.append((clear, reply, PIECE_VALUES[board.piece_type_at(source)]))
+        if not reply:
+            break
+        occupied &= ~chess.BB_SQUARES[source]
+        attackers = board.attackers_mask(belief.color, target, occupied) & occupied & ~board.kings
+    recovery = 0.0
+    for clear, reply, cost in reversed(sequence):
+        recovery = clear * max(0.0, gain - reply * (cost - recovery))
+    return recovery

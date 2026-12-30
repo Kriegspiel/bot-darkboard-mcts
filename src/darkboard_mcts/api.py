@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import logging
 import os
 import random
@@ -17,9 +18,9 @@ import requests
 from darkboard_mcts.checkpoints import CheckpointStore
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.belief import WILD16_RULESET
-from darkboard_mcts.evidence import apply_move_result_evidence
 from darkboard_mcts.evidence import restore_belief_snapshot
-from darkboard_mcts.search import ranked_actions
+from darkboard_mcts.mcts import MCTSConfig
+from darkboard_mcts.search import after_attempt, ranked_actions
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -503,6 +504,15 @@ def prune_one_checkpoint() -> None:
             store.release(ref, completed=True)
 
 
+def _seconds_left(payload: dict[str, Any], side: str) -> float | None:
+    """Both the initial state and a rejected attempt can carry a fresh clock."""
+    clock = payload.get("clock")
+    if not isinstance(clock, dict):
+        return None
+    limits = (clock.get(f"{side}_remaining"), clock.get("opening_remaining"))
+    return min((float(v) for v in limits if isinstance(v, (int, float)) and v >= 0), default=None)
+
+
 def maybe_play_game(game: dict[str, Any] | str) -> bool:
     if isinstance(game, str):
         ref = game
@@ -521,19 +531,33 @@ def maybe_play_game(game: dict[str, Any] | str) -> bool:
 
     belief = restore_belief(ref, BeliefState.from_api_state(state, ruleset=ruleset))
     save_belief(ref, belief)
-    actions = ranked_actions(belief)
-    if not actions:
-        return False
-
-    for index, uci in enumerate(actions):
+    config = MCTSConfig.from_env()
+    remaining = _seconds_left(state, state["your_color"])
+    while belief.legal_actions:
+        if remaining is None:
+            actions = ranked_actions(belief)
+        else:
+            # Save time for further attempts and the network round trip.
+            budget = min(config.time_budget_seconds, max(0.0, remaining * 0.05 - 0.05))
+            actions = ranked_actions(belief, config=replace(config, time_budget_seconds=budget))
+        if not actions or actions[0] not in belief.legal_actions:
+            return False
+        uci = actions[0]
         result = post_json(f"/game/{ref}/move", {"uci": uci})
         logger.debug("%s: tried %s -> %s", ref, uci, result.get("announcement"))
-        belief = apply_move_result_evidence(belief, uci=uci, result=result)
+        belief = after_attempt(belief, uci, result)
         save_belief(ref, belief)
         if result.get("move_done"):
             return True
-        if index < len(actions) - 1:
+        if result.get("game_over") or result.get("turn") not in (None, state["your_color"]):
+            return False
+        updated = _seconds_left(result, state["your_color"])
+        if updated is not None:
+            remaining = updated
+        if belief.legal_actions and (remaining is None or remaining >= 10):
             time.sleep(FAILED_MOVE_RETRY_DELAY_SECONDS)
+            if remaining is not None:
+                remaining -= FAILED_MOVE_RETRY_DELAY_SECONDS
     return False
 
 

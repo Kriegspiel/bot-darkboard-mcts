@@ -1,9 +1,9 @@
 # Implementation Plan
 
-This bot should be implemented as a Python service that uses the Kriegspiel API
-as the referee. It should not replace `ks-game`; it should consume the legal
-actions, submit attempts, and update its own uncertainty model from the public
-referee announcements it receives.
+The bot uses the Kriegspiel API as referee. The server supplies the attempts
+available to the player and the replies to each attempt. See the
+[implementation guide](paper-guide.md) for the current algorithm and its
+relationship to the published work.
 
 For the release-by-release roadmap toward full public-paper coverage, see
 [`versioned-roadmap.md`](./versioned-roadmap.md).
@@ -48,20 +48,19 @@ used by the public Darkboard papers. In platform terms this means:
    - The model now feeds MCTS node expansion over public referee outcomes.
 
 4. MCTS Approach C
-   - Initial bounded MCTS core builds a three-tier public-outcome tree:
-     player move, own referee outcome, opponent outcome.
-   - UCT allocates iterations across API-exposed move attempts.
-   - New nodes use weighted one-move outcome probabilities from the referee
-     model.
-   - Backup tracks sampled average value for UCT selection while retaining the
-     best sampled value only as a secondary ordering signal.
-   - Runtime config supports 1s, 2s, 4s, and 8s budgets through
-     `DARKBOARD_MCTS_TIME_BUDGET_SECONDS`, with `DARKBOARD_MCTS_MAX_ITERATIONS`
-     as a second bound.
-   - Move return defaults to best value and can still use most visited via
-     `DARKBOARD_MCTS_SELECTION_RULE`.
+   - UCT allocates iterations to the bot's actions. Referee events select
+     which continuation to expand on subsequent visits.
+   - Evaluate new leaves by summing all modeled outcomes, including captures
+     with check. Opponent replies distinguish every exposed victim.
+   - Back up expectations over chance and maxima at our decisions. Return the
+     most visited root by default. `DARKBOARD_MCTS_SELECTION_RULE=value`
+     orders by backed value.
+   - Apply the 2012 priority planner to urgent reactions and close choices.
+     Use a separate worst-case search for supported lone-king endings.
+   - Bound the search by time and iterations. Reconsider remaining attempts
+     after a rejection using the updated projection and clock.
 
-Current deterministic baseline:
+Runtime behavior
 
 - registers as a `wild16` bot
 - polls `/game/mine/active`
@@ -78,7 +77,7 @@ Current deterministic baseline:
 - applies benchmark-driven endgame urgency when games become long or when
   public material suggests a conversion phase
 - retries attempts until one completes the turn or the ranked list is exhausted
-- carries forward per-game opponent matrices from `.bot-state.json`
+- carries forward per-game opponent matrices from `.bot-state.json.games/`
 - applies referee evidence after each move attempt and on the next observed turn
 - defaults to listed, one active game, automatic Wild 16 lobby creation, and a
   10% chance to join compatible bot-created Wild 16 lobbies when sampled

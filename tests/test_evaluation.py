@@ -90,3 +90,23 @@ def test_action_scores_include_referee_outcome_probabilities() -> None:
     assert score.legal_probability == pytest.approx(0.0)
     assert score.capture_probability == pytest.approx(0.0)
     assert score.legality_penalty > 0
+
+
+def test_confirmed_en_passant_does_not_create_a_phantom_recapture_on_victim():
+    from darkboard_mcts.evidence import apply_referee_log_evidence
+
+    belief = BeliefState(
+        chess.WHITE,
+        "8/8/8/8/R7/8/8/7K w - - 0 1",
+        ("a4e4",),
+        opponent_king=matrix(chess.G8, 1),
+        opponent_pawns=matrix(chess.D4, 1),
+        referee_log=(
+            {"actor": "self", "move_uci": "e2e4", "move_done": True},
+            {"actor": "opponent", "capture_square": "e4", "captured_piece_announcement": "PAWN"},
+        ),
+    )
+    updated = apply_referee_log_evidence(belief)
+    assert updated.opponent_pawns[chess.E3] == 1
+    score = ranked_action_scores(updated)[0]
+    assert score.capture_probability == score.recapture_bonus == score.capture_value == 0

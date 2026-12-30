@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from os import environ
 
 import chess
@@ -51,7 +51,11 @@ class OutcomeModelWeights:
 
 @dataclass(frozen=True)
 class RefereeOutcomeEstimate:
-    """Probabilities for the public/referee messages relevant to one attempt."""
+    """Capture and check probabilities are conditional on a successful attempt.
+
+    A pawn diagonal can be unlikely to succeed, but if accepted always takes
+    something. Applying its occupancy twice would systematically undervalue it.
+    """
 
     legal_probability: float
     path_block_probability: float
@@ -82,208 +86,218 @@ def estimate_referee_outcome(
     """Estimate public referee outcomes for one possible attempt."""
 
     target = move.to_square
-    path_block_probability = _path_block_probability(belief, move=move, piece=piece)
-    pawn_capture_probability = min(1.0, _density_at(belief.opponent_pawns, target))
-    piece_capture_probability = min(1.0, _density_at(belief.opponent_pieces, target))
-    target_king_probability = min(1.0, _density_at(belief.opponent_king, target))
-    target_occupancy = _clamp_probability(
-        pawn_capture_probability + piece_capture_probability + target_king_probability
-    )
-    is_recapture_target = latest_capture_square is not None and latest_capture_square == target
-    exposed_piece_capture_probability = _opponent_attack_probability(belief, board=board, target=target)
-    king_safety_risk = _king_safety_risk(
-        belief,
-        board=board,
-        move=move,
-        piece=piece,
-        target_attack_probability=exposed_piece_capture_probability,
-    )
+    pawn = piece.piece_type == chess.PAWN
+    straight = pawn and chess.square_file(move.from_square) == chess.square_file(target)
+    require_empty = straight or board.is_castling(move)
+    path_block = _path_block_probability(belief, move=move, piece=piece)
+    king = _clamp_probability(belief.opponent_king[target])
+    pw = _clamp_probability(belief.opponent_pawns[target])
+    pc = _clamp_probability(belief.opponent_pieces[target])
+    occupancy = min(1.0, pw + pc + king)
+    recapturing = not require_empty and target == latest_capture_square
+    if recapturing and not belief.observed_referee_log_size and not any(belief.opponent_pawns + belief.opponent_pieces):
+        # Older API snapshots can contain an announcement but no updated map.
+        pc = 0.75 * (1.0 - king) - pw
 
-    if piece.piece_type == chess.PAWN and chess.square_file(move.from_square) == chess.square_file(target):
-        capture_probability = 0.0
-        expected_capture_value = -target_occupancy * 80.0
-        legal_probability = (1.0 - path_block_probability) * (1.0 - target_occupancy)
-    else:
-        capture_probability = _clamp_probability(pawn_capture_probability + piece_capture_probability)
-        expected_capture_value = (
-            pawn_capture_probability * PIECE_VALUES[chess.PAWN]
-            + piece_capture_probability * GENERIC_OPPONENT_PIECE_VALUE
-        )
-        if is_recapture_target:
-            capture_probability = max(capture_probability, 0.75)
-            expected_capture_value = max(expected_capture_value, GENERIC_OPPONENT_PIECE_VALUE * 0.75)
-        if piece.piece_type == chess.PAWN:
-            legal_probability = (1.0 - path_block_probability) * capture_probability
+    projected = project_move(board, move)
+    conditioned = cleared_path(belief, board, move)
+    exposure = min(1.0, control_at(conditioned, projected, target))
+    pin = _pin_risk(conditioned, board, projected, move, piece, exposure)
+    clear = 1.0 - path_block
+    if require_empty:
+        legal = clear * (1.0 - occupancy)
+        pw = pc = 0.0
+    elif pawn:
+        legal = clear * min(pw + pc, 1.0 - king)
+        if legal > 0:
+            pw, pc = pw / (pw + pc), pc / (pw + pc)
         else:
-            legal_probability = (1.0 - path_block_probability) * (1.0 - target_king_probability)
-
-    legal_probability *= 1.0 - king_safety_risk
-    legal_probability = _clamp_probability(legal_probability)
-
-    check_probability = _check_probability(belief, board=board, move=move, piece=piece)
-    recapture_probability = _recapture_probability(
-        latest_capture_square=latest_capture_square,
-        target=target,
-        exposed_piece_capture_probability=exposed_piece_capture_probability,
-    )
-    checking_piece_vulnerability = check_probability * exposed_piece_capture_probability
-
+            pw = pc = 0.0
+    else:
+        legal = clear * (1.0 - king)
+        if legal > 0:
+            # Given legality the target cannot hold the opposing king.
+            denominator = max(pw + pc, 1.0 - king)
+            pw, pc = pw / denominator, pc / denominator
+        elif king >= 1:
+            pw = pc = 0.0
+    legal = _clamp_probability(legal - pin)
+    expected = pw * PIECE_VALUES[chess.PAWN] + pc * GENERIC_OPPONENT_PIECE_VALUE
+    if straight:
+        expected = -occupancy * 80.0
+    check = sum(check_sources(conditioned, board, projected, move).values())
+    if piece.piece_type == chess.KING:
+        # King safety is already accounted for by legality. The king is never a victim.
+        exposure = 0.0
     return RefereeOutcomeEstimate(
-        legal_probability=legal_probability,
-        path_block_probability=path_block_probability,
-        king_safety_risk=king_safety_risk,
-        target_occupancy_probability=target_occupancy,
-        pawn_capture_probability=pawn_capture_probability,
-        piece_capture_probability=piece_capture_probability,
-        capture_probability=capture_probability,
-        expected_capture_value=expected_capture_value,
-        check_probability=check_probability,
-        recapture_probability=recapture_probability,
-        exposed_piece_capture_probability=exposed_piece_capture_probability,
-        checking_piece_vulnerability=checking_piece_vulnerability,
+        legal_probability=legal,
+        path_block_probability=path_block,
+        king_safety_risk=pin,
+        target_occupancy_probability=occupancy,
+        pawn_capture_probability=pw,
+        piece_capture_probability=pc,
+        capture_probability=min(1.0, pw + pc),
+        expected_capture_value=expected,
+        check_probability=min(1.0, check),
+        recapture_probability=min(1.0, pw + pc) if recapturing else 0.0,
+        exposed_piece_capture_probability=exposure,
+        checking_piece_vulnerability=check * exposure,
+    )
+
+
+def project_move(board: chess.Board, move: chess.Move) -> chess.Board:
+    """Project only the mover's pieces, including rook motion and promotion."""
+    projected = board.copy(stack=False)
+    # A player FEN omits the opposing army, including en passant information.
+    # push() would otherwise infer an en passant victim from that empty square.
+    projected.ep_square = None
+    color = board.color_at(move.from_square)
+    if color is None:
+        raise ValueError("missing mover on player projection")
+    projected.turn = color
+    projected.push(move)
+    projected.turn = color
+    projected.ep_square = None
+    return projected
+
+
+def _rays(source: int) -> tuple[tuple[int, ...], ...]:
+    rays = []
+    for df, dr in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+        f, r = chess.square_file(source) + df, chess.square_rank(source) + dr
+        ray = []
+        while 0 <= f < 8 and 0 <= r < 8:
+            ray.append(chess.square(f, r))
+            f, r = f + df, r + dr
+        if ray:
+            rays.append(tuple(ray))
+    return tuple(rays)
+
+
+RAYS = tuple(_rays(sq) for sq in chess.SQUARES)
+
+
+def _empty(belief: BeliefState, sq: int) -> float:
+    return max(0.0, 1.0 - belief.opponent_pawns[sq] - belief.opponent_pieces[sq] - belief.opponent_king[sq])
+
+
+def travel_path(move: chess.Move, piece_type: int) -> int:
+    """Required clear squares other than the landing square."""
+    if piece_type == chess.KING and abs(move.from_square - move.to_square) == 2:
+        rook = (move.from_square & 56) + (7 if move.to_square > move.from_square else 0)
+        return chess.between(move.from_square, rook) & ~chess.BB_SQUARES[move.to_square]
+    return chess.between(move.from_square, move.to_square)
+
+
+def cleared_path(belief: BeliefState, board: chess.Board, move: chess.Move) -> BeliefState:
+    """Local attack map conditional on a successful move, before the reply.
+
+    This temporary mask is only for evaluating attacks. For persistent or
+    simulated decisions condition_attempt also reconciles the material totals.
+    """
+    mask = travel_path(move, board.piece_type_at(move.from_square)) | chess.BB_SQUARES[move.to_square]
+    cleared = tuple(chess.scan_forward(mask))
+    if all(_empty(belief, sq) == 1.0 for sq in cleared):
+        return belief
+
+    def without(row):
+        values = list(row)
+        for square in cleared:
+            values[square] = 0.0
+        return tuple(values)
+
+    return replace(
+        belief,
+        opponent_king=without(belief.opponent_king),
+        opponent_pawns=without(belief.opponent_pawns),
+        opponent_pieces=without(belief.opponent_pieces),
     )
 
 
 def _path_block_probability(belief: BeliefState, *, move: chess.Move, piece: chess.Piece) -> float:
-    if piece.piece_type == chess.PAWN:
-        direction = 1 if piece.color == chess.WHITE else -1
-        if abs(chess.square_rank(move.to_square) - chess.square_rank(move.from_square)) == 2:
-            intermediate_rank = chess.square_rank(move.from_square) + direction
-            intermediate = chess.square(chess.square_file(move.from_square), intermediate_rank)
-            return _occupancy_probability(belief, intermediate)
-        return 0.0
-
-    if piece.piece_type not in {chess.BISHOP, chess.ROOK, chess.QUEEN}:
-        return 0.0
-
-    clear_probability = 1.0
-    for square in chess.SquareSet(chess.between(move.from_square, move.to_square)):
-        clear_probability *= 1.0 - _occupancy_probability(belief, square)
-    return _clamp_probability(1.0 - clear_probability)
+    clear = 1.0
+    for sq in chess.scan_forward(travel_path(move, piece.piece_type)):
+        clear *= _empty(belief, sq)
+    return 1.0 - clear
 
 
-def _king_safety_risk(
-    belief: BeliefState,
-    *,
-    board: chess.Board,
-    move: chess.Move,
-    piece: chess.Piece,
-    target_attack_probability: float,
-) -> float:
+def control_at(belief: BeliefState, board: chess.Board, target: int) -> float:
+    """Expected number of attackers, following Ciancarini & Favini §5.2.
+
+    Reverse the pawn direction to find sources. Known men stop a ray and
+    uncertain ones attenuate everything behind them. Do not cap counts here.
+    """
+    control = sum(belief.opponent_king[s] for s in chess.scan_forward(chess.BB_KING_ATTACKS[target]))
+    control += sum(belief.opponent_pawns[s] for s in chess.scan_forward(chess.BB_PAWN_ATTACKS[belief.color][target]))
+    control += (2 / 7) * sum(belief.opponent_pieces[s] for s in chess.scan_forward(chess.BB_KNIGHT_ATTACKS[target]))
+    for ray in RAYS[target]:
+        clear = 1.0
+        for sq in ray:
+            if board.occupied & chess.BB_SQUARES[sq]:
+                break
+            control += clear * (3 / 7) * belief.opponent_pieces[sq]
+            clear *= _empty(belief, sq)
+            if not clear:
+                break
+    return control
+
+
+def _pin_risk(belief, board, projected, move, piece, exposure):
     if piece.piece_type == chess.KING:
-        return min(0.85, target_attack_probability)
-
-    own_king = board.king(belief.color)
-    if own_king is None:
+        if abs(move.to_square - move.from_square) == 2:
+            passed = (move.to_square + move.from_square) // 2
+            transit = board.copy(stack=False)
+            transit.remove_piece_at(move.from_square)
+            exposure = max(exposure, control_at(belief, transit, passed), control_at(belief, board, move.from_square))
+        return min(1.0, exposure)
+    king = board.king(belief.color)
+    if king is None:
         return 0.0
-
-    projected = board.copy(stack=False)
-    projected.remove_piece_at(move.from_square)
-    return min(0.35, _opponent_attack_probability(belief, board=projected, target=own_king) * 0.35)
-
-
-def _check_probability(
-    belief: BeliefState,
-    *,
-    board: chess.Board,
-    move: chess.Move,
-    piece: chess.Piece,
-) -> float:
-    attacks = _attacks_after_move(board=board, move=move, piece=piece)
-    return min(1.0, sum(_density_at(belief.opponent_king, square) for square in attacks))
-
-
-def _recapture_probability(
-    *,
-    latest_capture_square: chess.Square | None,
-    target: chess.Square,
-    exposed_piece_capture_probability: float,
-) -> float:
-    if latest_capture_square is not None and latest_capture_square == target:
-        return max(0.75, exposed_piece_capture_probability)
-    return 0.0
-
-
-def _opponent_attack_probability(
-    belief: BeliefState,
-    *,
-    board: chess.Board,
-    target: chess.Square,
-) -> float:
-    opponent = not belief.color
-    attack_score = 0.0
-
-    for square, density in enumerate(belief.opponent_pawns):
-        if density <= 0:
-            continue
-        if target in chess.SquareSet(chess.BB_PAWN_ATTACKS[opponent][square]):
-            attack_score += density
-
-    for square, density in enumerate(belief.opponent_pieces):
-        if density <= 0:
-            continue
-        attack_score += density * _generic_piece_attack_factor(board=board, source=square, target=target)
-
-    for square, density in enumerate(belief.opponent_king):
-        if density <= 0:
-            continue
-        if chess.square_distance(square, target) == 1:
-            attack_score += density * 0.25
-
-    return _clamp_probability(attack_score)
-
-
-def _generic_piece_attack_factor(*, board: chess.Board, source: chess.Square, target: chess.Square) -> float:
-    if source == target:
+    # Only the ray uncovered by removing this particular man can create a pin.
+    ray = chess.ray(king, move.from_square)
+    if not ray or chess.between(king, move.from_square) & board.occupied:
         return 0.0
-
-    if _is_knight_move(source, target):
-        return 0.35
-
-    if _is_slider_line(source, target):
-        between = tuple(chess.SquareSet(chess.between(source, target)))
-        visible_blockers = sum(1 for square in between if board.piece_at(square) is not None)
-        return 0.55 / (1.0 + visible_blockers)
-
-    if chess.square_distance(source, target) == 1:
-        return 0.12
-
-    return 0.0
+    delta = (move.from_square - king) // chess.square_distance(king, move.from_square)
+    clear, risk = 1.0, 0.0
+    for i in range(1, 8):
+        sq = king + delta * i
+        if not 0 <= sq < 64 or not ray & chess.BB_SQUARES[sq] or projected.piece_at(sq):
+            break
+        if chess.square_distance(king, sq) > chess.square_distance(king, move.from_square):
+            risk += clear * (3 / 7) * belief.opponent_pieces[sq]
+        clear *= _empty(belief, sq)
+    return min(1.0, risk)
 
 
-def _attacks_after_move(*, board: chess.Board, move: chess.Move, piece: chess.Piece) -> chess.SquareSet:
-    if piece.piece_type == chess.PAWN:
-        return chess.SquareSet(chess.BB_PAWN_ATTACKS[piece.color][move.to_square])
-
-    projected = board.copy(stack=False)
-    projected.remove_piece_at(move.from_square)
-    promoted_type = move.promotion or piece.piece_type
-    projected.set_piece_at(move.to_square, chess.Piece(promoted_type, piece.color))
-    return projected.attacks(move.to_square)
-
-
-def _occupancy_probability(belief: BeliefState, square: chess.Square) -> float:
-    return _clamp_probability(
-        _density_at(belief.opponent_king, square)
-        + _density_at(belief.opponent_pawns, square)
-        + _density_at(belief.opponent_pieces, square)
-    )
-
-
-def _density_at(matrix: tuple[float, ...], square: chess.Square) -> float:
-    return matrix[square] if 0 <= square < len(matrix) else 0.0
-
-
-def _is_knight_move(source: chess.Square, target: chess.Square) -> bool:
-    file_delta = abs(chess.square_file(source) - chess.square_file(target))
-    rank_delta = abs(chess.square_rank(source) - chess.square_rank(target))
-    return (file_delta, rank_delta) in {(1, 2), (2, 1)}
-
-
-def _is_slider_line(source: chess.Square, target: chess.Square) -> bool:
-    file_delta = abs(chess.square_file(source) - chess.square_file(target))
-    rank_delta = abs(chess.square_rank(source) - chess.square_rank(target))
-    return file_delta == 0 or rank_delta == 0 or file_delta == rank_delta
+def check_sources(
+    belief: BeliefState, board: chess.Board, projected: chess.Board, move: chess.Move
+) -> dict[int, float]:
+    """Mass of newly checked king locations, attributed to their checker."""
+    # A check can also come from a slider uncovered by the departing man,
+    # or the rook in castling. A king can never give a legal contact check.
+    sources = projected.occupied & ~board.occupied
+    sliders = board.rooks | board.bishops | board.queens
+    sources |= board.attackers_mask(belief.color, move.from_square) & sliders
+    sources &= projected.occupied_co[belief.color] & ~projected.kings
+    sources_by_king = {}
+    for source in chess.scan_forward(sources):
+        attacks = projected.attacks_mask(source)
+        if source != move.to_square and board.piece_at(source):
+            attacks &= ~board.attacks_mask(source)
+        for sq in chess.scan_forward(attacks & ~projected.occupied):
+            if not belief.opponent_king[sq]:
+                continue
+            clear = 1.0
+            for blocker in chess.scan_forward(chess.between(source, sq)):
+                clear *= _empty(belief, blocker)
+            mass = clear * belief.opponent_king[sq]
+            if mass and (sq not in sources_by_king or mass > sources_by_king[sq][1]):
+                sources_by_king[sq] = source, mass
+    # A discovered double check still checks a single opposing king.
+    checks = {}
+    for source, mass in sources_by_king.values():
+        checks[source] = checks.get(source, 0.0) + mass
+    return checks
 
 
 def _clamp_probability(value: float) -> float:

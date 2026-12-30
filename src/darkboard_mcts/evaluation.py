@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-import re
 
 import chess
 
 from darkboard_mcts.belief import BeliefState
+from darkboard_mcts.evidence import last_opponent_move
 from darkboard_mcts.endgame import EndgameWeights
 from darkboard_mcts.endgame import evaluate_endgame_urgency
 from darkboard_mcts.metaposition import MetapositionWeights
-from darkboard_mcts.metaposition import evaluate_metaposition
+from darkboard_mcts.metaposition import evaluate_metaposition, observation_ages
 from darkboard_mcts.outcome_model import GENERIC_OPPONENT_PIECE_VALUE
 from darkboard_mcts.outcome_model import OutcomeModelWeights
 from darkboard_mcts.outcome_model import PIECE_VALUES
@@ -21,7 +21,6 @@ from darkboard_mcts.quiescence import QuiescenceWeights
 from darkboard_mcts.quiescence import evaluate_quiescence
 
 
-CAPTURE_SQUARE_PATTERN = re.compile(r"\b([A-H][1-8])\b", re.IGNORECASE)
 logger = logging.getLogger(__name__)
 
 
@@ -39,7 +38,11 @@ class ActionScore:
     legal_probability: float = 1.0
     capture_probability: float = 0.0
     check_probability: float = 0.0
-    opponent_recapture_probability: float = 0.0
+    pawn_capture_probability: float = 0.0
+    pawn_reward: float = 100.0
+    piece_reward: float = GENERIC_OPPONENT_PIECE_VALUE
+    check_reward: float = 0.0
+    illegal_cost: float = 90.0
     exposed_piece_capture_probability: float = 0.0
     quiescence_adjustment: float = 0.0
     capture_chain_value: float = 0.0
@@ -48,6 +51,7 @@ class ActionScore:
     promotion_race_bonus: float = 0.0
     informative_probe_penalty: float = 0.0
     metaposition_adjustment: float = 0.0
+    information_gain: float = 0.0
     material_balance: float = 0.0
     pawn_advancement: float = 0.0
     promotion_pressure: float = 0.0
@@ -65,11 +69,21 @@ def ranked_action_scores(belief: BeliefState) -> tuple[ActionScore, ...]:
     if board is None:
         return tuple(ActionScore(uci=uci, score=0.0) for uci in sorted(actions))
 
-    scores = [evaluate_action(belief, board=board, uci=uci) for uci in actions]
+    last = last_opponent_move(belief)
+    latest = last.capture_square if last else None
+    ages = observation_ages(belief)
+    scores = [_score(belief, board, uci, latest, ages) for uci in actions]
     return tuple(sorted(scores, key=lambda item: (-item.score, item.uci)))
 
 
 def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> ActionScore:
+    last = last_opponent_move(belief)
+    return _score(belief, board, uci, last.capture_square if last else None, observation_ages(belief))
+
+
+def _score(
+    belief: BeliefState, board: chess.Board, uci: str, latest_capture_square: int | None, ages: tuple[int, ...]
+) -> ActionScore:
     try:
         move = chess.Move.from_uci(uci)
     except ValueError:
@@ -80,7 +94,6 @@ def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> Act
         return ActionScore(uci=uci, score=0.0)
 
     weights = OutcomeModelWeights.from_env()
-    latest_capture_square = _latest_capture_square(belief)
     outcome = estimate_referee_outcome(
         belief,
         board=board,
@@ -104,6 +117,7 @@ def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> Act
         piece=piece,
         outcome=outcome,
         weights=MetapositionWeights.from_env(),
+        ages=ages,
     )
     endgame_urgency = evaluate_endgame_urgency(
         belief,
@@ -157,7 +171,11 @@ def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> Act
         legal_probability=outcome.legal_probability,
         capture_probability=outcome.capture_probability,
         check_probability=outcome.check_probability,
-        opponent_recapture_probability=outcome.recapture_probability,
+        pawn_capture_probability=outcome.pawn_capture_probability,
+        pawn_reward=PIECE_VALUES[chess.PAWN] * weights.capture_value_scale,
+        piece_reward=GENERIC_OPPONENT_PIECE_VALUE * weights.capture_value_scale,
+        check_reward=weights.check_pressure,
+        illegal_cost=weights.illegal_attempt_penalty,
         exposed_piece_capture_probability=outcome.exposed_piece_capture_probability,
         quiescence_adjustment=quiescence.adjustment,
         capture_chain_value=quiescence.capture_chain_value,
@@ -166,6 +184,7 @@ def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> Act
         promotion_race_bonus=quiescence.promotion_race_bonus,
         informative_probe_penalty=quiescence.informative_probe_penalty,
         metaposition_adjustment=metaposition.adjustment,
+        information_gain=metaposition.information_gain,
         material_balance=metaposition.material_balance,
         pawn_advancement=metaposition.pawn_advancement,
         promotion_pressure=metaposition.promotion_pressure,
@@ -184,30 +203,6 @@ def evaluate_action(belief: BeliefState, *, board: chess.Board, uci: str) -> Act
 def _visible_board(fen: str) -> chess.Board | None:
     try:
         return chess.Board(fen)
-    except ValueError:
-        return None
-
-
-def _latest_capture_square(belief: BeliefState) -> chess.Square | None:
-    for item in reversed(belief.referee_log):
-        square = item.get("capture_square")
-        if isinstance(square, str):
-            parsed = _parse_square(square)
-            if parsed is not None:
-                return parsed
-        announcement = item.get("announcement")
-        if isinstance(announcement, str) and "captured" in announcement.lower():
-            match = CAPTURE_SQUARE_PATTERN.search(announcement)
-            if match:
-                parsed = _parse_square(match.group(1))
-                if parsed is not None:
-                    return parsed
-    return None
-
-
-def _parse_square(value: str) -> chess.Square | None:
-    try:
-        return chess.parse_square(value.lower())
     except ValueError:
         return None
 

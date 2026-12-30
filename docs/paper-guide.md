@@ -1,0 +1,75 @@
+# How the published Darkboard algorithms map to this bot
+
+This is an independent reconstruction for Wild 16. The publications describe
+successive players and competing experiments. Version 1.4.0 combines the
+later Approach C search with positional features from the first player and
+the subsequent priority planner. The original Java program, private ICC
+training games, exact opening book and complete tuning parameters were
+unavailable.
+
+## Reading guide
+
+| Publication | Implementation and checks |
+| --- | --- |
+| [A Program to Play Kriegspiel](https://doi.org/10.3233/ICG-2007-30102) and [Representing Kriegspiel States with Metapositions](https://ijcai.org/proceedings/2007/0394.pdf), 2007, especially §§3–4 of the latter | [Metaposition](../src/darkboard_mcts/metaposition.py) evaluates material, pawn progress, control, files, king pressure and information from the age of observations. [Tests](../tests/test_metaposition.py) exercise projected captures and information from an accepted ray. |
+| [Monte Carlo Tree Search Techniques in the Game of Kriegspiel](https://ijcai.org/proceedings/2009/0086.pdf), §4 | [Response model](../src/darkboard_mcts/mcts.py) uses the paper's first-retaliation, checking-piece and background capture rates. [Tests](../tests/test_mcts.py) check the arithmetic directly. |
+| [Monte Carlo tree search in Kriegspiel](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf), 2010, §§5.2–5.3 and Figures 8–9 | [Referee evidence](../src/darkboard_mcts/evidence.py), [move probabilities](../src/darkboard_mcts/outcome_model.py), [search](../src/darkboard_mcts/mcts.py) and [exchange evaluation](../src/darkboard_mcts/quiescence.py). Tests cover both colors, partial blockers, directional checks, promotions, castling, en passant and private retries. |
+| [Favini's dissertation](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf), chapters 4–8 | [Lone-king search](../src/darkboard_mcts/king_endgame.py) uses a set of possible king locations and the least favorable observable outcome. [Tests](../tests/test_king_endgame.py) compare bitboard transitions against independent legal move enumeration. |
+| [Priority Level Planning in Kriegspiel](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf) and [Gasparro's thesis](https://www.cs.unibo.it/cianca/wwwpages/chesssite/gasparro.pdf), 2012, chapter 5 and appendices B–C | [Planner](../src/darkboard_mcts/planning.py) prioritizes responses to checks and tactics, then compares formations. [Tests](../tests/test_planning.py) include the published move 27 choice of Qd2–f2. |
+
+## One search iteration
+
+The root contains only distinct attempts supplied by the API. A new action
+partitions its outcome into rejection, quiet move, pawn capture and other
+capture. Each accepted class can also give check. A diagonal pawn attempt
+uses target occupancy when estimating acceptance. Once accepted it captures
+with certainty.
+
+For each legal branch, estimate the probability of losing each exposed man.
+The 2009 rates are 99% for first retaliation, 30% for taking a checker and
+10% for a general capture. The first two require a possible attacker. After
+a priority response fails, the ordinary capture budget is distributed across
+other targets in proportion to their expected attackers. Later exchanges
+use the revised 2010 control model. The static exchange considers up to
+three friendly recaptures and can decline a losing swap.
+
+The fresh action value is the sum over own messages of their probability
+times the immediate gain plus the expected reply. A rejection stays on
+the same turn, removes the failed attempt and gives the opponent no move.
+On later visits UCT picks an action, then the two message distributions
+select where to grow the tree. The child uses updated occupation maps and
+our projected pieces. The search generates no specific hidden enemy move.
+The best explored child replaces that branch's static recovery. The
+parent recomputes its expectation, preserving the weight of rare outcomes.
+
+For example, a 2% chance to take a generic piece worth 360 contributes
+7.2 centipawns before reply costs when acceptance is certain. A single
+favorable sample cannot turn that contribution into 360.
+
+## Assumptions and limits
+
+- The early minimax player, full-board sampling (A) and long stochastic
+  simulations (B) are historical alternatives. The live search uses C.
+  Its one-step sum is exact for the modeled outcomes. The model approximates
+  the game and treats check and capture class as conditionally independent.
+  Simulated opponent replies distinguish captures by square and quiet play.
+  Real observations also carry check directions and pawn counts.
+- Control uses 3/7 for compatible sliders and 2/7 for knight moves. Unknown
+  intermediate occupancy reduces slider reach. Control counts may exceed
+  one. The three class maps conserve material and cap combined occupancy.
+  Movement uses geometry in place of the original per-ply ICC trends.
+  A late cold start uses public material and the most recent turn. Normal
+  operation carries evidence forward in each game's checkpoint.
+- Local choices include centipawn rewards, root positional terms, a 0.6
+  continuation discount after a completed turn, up to five descents, and
+  a 25-centipawn window for comparing up to three plans. Age bonuses
+  saturate after twelve opposing turns. These choices bound work and
+  reduce the influence of remote predictions.
+- A supported lone-king ending uses viewer history to maintain possible
+  king squares. It checks mating moves, stalemate and exposed men. With
+  at most three friendly men it extends the worst message one more step.
+  This is an online heuristic with no tablebase or forced-win guarantee.
+- A fixed seed and fixed iteration count reproduce a search when the time
+  limit does not bind. The default is 384 iterations or one second. The
+  planner can promote an urgent response or a closely scored formation
+  after the visit ranking. A zero budget uses the static ranking only.

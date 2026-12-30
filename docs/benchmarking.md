@@ -30,6 +30,21 @@ game tuning runs do not need to hold the full raw archive in memory. The runner
 prints JSON progress every `--progress-every` completed records; set it to `0`
 to silence progress output.
 
+## Local runner version 2
+
+Starting with bot 1.4.0, both the CLI and direct game calls pass the game
+seed, time budget, iteration cap and root selection rule into the search.
+Match those fields and the engine revision when comparing runs. Use a
+generous time guard and a fixed iteration limit for deterministic comparisons.
+Under load a time cutoff may stop a search early.
+
+The runner sends each player only its projection. It includes own attempt
+coordinates, check directions, and counted pawn tries. Public ply numbers
+advance on completed moves, so hidden retries leave no gaps. The bot updates
+its belief and reranks after a rejection. The simple policy tries the rest
+of its list if an urgent response fails. Results from runner version 1
+can differ for these reasons even with the same seed.
+
 ## Manifest
 
 The manifest records the intended benchmark matrix. Missing required matchups

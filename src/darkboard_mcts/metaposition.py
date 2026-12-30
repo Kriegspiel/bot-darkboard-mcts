@@ -8,9 +8,10 @@ from os import environ
 import chess
 
 from darkboard_mcts.belief import BeliefState
+from darkboard_mcts.evidence import referee_events
 from darkboard_mcts.outcome_model import GENERIC_OPPONENT_PIECE_VALUE
 from darkboard_mcts.outcome_model import PIECE_VALUES
-from darkboard_mcts.outcome_model import RefereeOutcomeEstimate
+from darkboard_mcts.outcome_model import RefereeOutcomeEstimate, RAYS, cleared_path, project_move, travel_path
 
 
 WEIGHT_ENV_PREFIX = "DARKBOARD_METAPOSITION_"
@@ -57,6 +58,7 @@ class Metaposition:
 
 @dataclass(frozen=True)
 class MetapositionWeights:
+    information_scale: float = 1.0
     material_balance_scale: float = 0.08
     pawn_advancement_scale: float = 1.15
     promotion_pressure_scale: float = 0.72
@@ -83,6 +85,7 @@ class MetapositionWeights:
 
 @dataclass(frozen=True)
 class MetapositionEstimate:
+    information_gain: float = 0.0
     material_balance: float = 0.0
     pawn_advancement: float = 0.0
     promotion_pressure: float = 0.0
@@ -107,9 +110,7 @@ def build_metaposition(belief: BeliefState, *, board: chess.Board) -> Metapositi
     )
     own_pawns = tuple(
         1.0
-        if (piece := board.piece_at(sq)) is not None
-        and piece.color == belief.color
-        and piece.piece_type == chess.PAWN
+        if (piece := board.piece_at(sq)) is not None and piece.color == belief.color and piece.piece_type == chess.PAWN
         else 0.0
         for sq in chess.SQUARES
     )
@@ -129,6 +130,42 @@ def build_metaposition(belief: BeliefState, *, board: chess.Board) -> Metapositi
     )
 
 
+def observation_ages(belief: BeliefState) -> tuple[int, ...]:
+    """Opponent turns since a square was observed, IJCAI 2007 §4.3.
+
+    A failed probe cannot certify an entire empty ray. A successful move
+    observes both endpoints and all intervening squares. A reported capture
+    observes its own square even when the opponent's move is withheld.
+    """
+    turn = 0
+    observed = [0] * 64
+    for event in referee_events(belief):
+        if not event.move_done:
+            continue
+        if event.ours is False:
+            turn += 1
+        if event.capture_square is not None:
+            observed[event.capture_square] = turn
+        if not event.ours or not event.uci:
+            continue
+        try:
+            move = chess.Move.from_uci(event.uci)
+        except ValueError:
+            continue
+        observed[move.from_square] = observed[move.to_square] = turn
+        for sq in chess.scan_forward(chess.between(move.from_square, move.to_square)):
+            observed[sq] = turn
+    return tuple(turn - last for last in observed)
+
+
+def _information_gain(ages: tuple[int, ...], move: chess.Move, piece: chess.Piece) -> float:
+    # Saturate after twelve opposing turns. Revisiting the second rank also
+    # detects enemy pawns one step from promotion. Weights are local choices.
+    path = travel_path(move, piece.piece_type) | chess.BB_SQUARES[move.to_square]
+    home = 1 if piece.color else 6
+    return sum(min(12, ages[sq]) / 4 * (2 if chess.square_rank(sq) == home else 1) for sq in chess.scan_forward(path))
+
+
 def evaluate_metaposition(
     belief: BeliefState,
     *,
@@ -137,6 +174,7 @@ def evaluate_metaposition(
     piece: chess.Piece,
     outcome: RefereeOutcomeEstimate,
     weights: MetapositionWeights | None = None,
+    ages: tuple[int, ...] | None = None,
 ) -> MetapositionEstimate:
     """Score the coarse metaposition after a modeled legal move."""
 
@@ -144,13 +182,18 @@ def evaluate_metaposition(
     if outcome.legal_probability <= 0:
         return MetapositionEstimate()
 
-    projected = _project_move(board=board, move=move, piece=piece)
-    metaposition = build_metaposition(belief, board=projected)
+    projected = project_move(board, move)
+    metaposition = build_metaposition(cleared_path(belief, board, move), board=projected)
     legality = outcome.legal_probability
 
+    information = (
+        _information_gain(ages or observation_ages(belief), move, piece) * weights.information_scale * legality
+    )
     material_balance = _material_balance(metaposition) * weights.material_balance_scale * legality
     pawn_advancement = _pawn_advancement(metaposition) * weights.pawn_advancement_scale * legality
-    promotion_pressure = _promotion_pressure(metaposition, board=projected) * weights.promotion_pressure_scale * legality
+    promotion_pressure = (
+        _promotion_pressure(metaposition, board=projected) * weights.promotion_pressure_scale * legality
+    )
     open_file_value = _open_file_value(metaposition, board=projected) * weights.open_file_scale * legality
     friendly_open_file_value = (
         _friendly_open_file_value(metaposition, board=projected) * weights.friendly_open_file_scale * legality
@@ -159,7 +202,8 @@ def evaluate_metaposition(
     king_edge_pressure = _king_edge_pressure(metaposition) * weights.king_edge_scale * legality
     checkmating_pressure = _checkmating_pressure(metaposition) * weights.checkmating_pressure_scale * legality
     adjustment = (
-        material_balance
+        information
+        + material_balance
         + pawn_advancement
         + promotion_pressure
         + open_file_value
@@ -170,6 +214,7 @@ def evaluate_metaposition(
     )
     adjustment = _clamp(adjustment, -weights.max_adjustment, weights.max_adjustment)
     return MetapositionEstimate(
+        information_gain=information,
         material_balance=material_balance,
         pawn_advancement=pawn_advancement,
         promotion_pressure=promotion_pressure,
@@ -283,31 +328,6 @@ def _checkmating_pressure(metaposition: Metaposition) -> float:
     return value
 
 
-def _project_move(*, board: chess.Board, move: chess.Move, piece: chess.Piece) -> chess.Board:
-    projected = board.copy(stack=False)
-    projected.remove_piece_at(move.from_square)
-    projected.remove_piece_at(move.to_square)
-    promoted_type = move.promotion or piece.piece_type
-    projected.set_piece_at(move.to_square, chess.Piece(promoted_type, piece.color))
-    if piece.piece_type == chess.KING and abs(chess.square_file(move.to_square) - chess.square_file(move.from_square)) == 2:
-        _project_castling_rook(projected, move=move, color=piece.color)
-    return projected
-
-
-def _project_castling_rook(board: chess.Board, *, move: chess.Move, color: chess.Color) -> None:
-    rank = chess.square_rank(move.from_square)
-    if chess.square_file(move.to_square) == 6:
-        rook_from = chess.square(7, rank)
-        rook_to = chess.square(5, rank)
-    else:
-        rook_from = chess.square(0, rank)
-        rook_to = chess.square(3, rank)
-    rook = board.piece_at(rook_from)
-    if rook == chess.Piece(chess.ROOK, color):
-        board.remove_piece_at(rook_from)
-        board.set_piece_at(rook_to, rook)
-
-
 def _own_control(*, board: chess.Board, color: chess.Color) -> tuple[float, ...]:
     control = [0.0] * 64
     for square, piece in board.piece_map().items():
@@ -333,41 +353,34 @@ def _opponent_control(
             continue
         for target in chess.SquareSet(chess.BB_PAWN_ATTACKS[opponent][square]):
             control[target] += density
+    # Accumulate the same directional 3/7 and knight 2/7 controls as
+    # control_at, walking out from each source for the whole map.
     for square, density in enumerate(pieces):
-        if density <= 0:
+        if density <= 0 or board.occupied & chess.BB_SQUARES[square]:
             continue
-        for target in chess.SQUARES:
-            control[target] += density * _generic_piece_attack_factor(board=board, source=square, target=target)
+        for target in chess.scan_forward(chess.BB_KNIGHT_ATTACKS[square]):
+            control[target] += density * (2 / 7)
+        for ray in RAYS[square]:
+            power = density * (3 / 7)
+            for target in ray:
+                control[target] += power
+                if board.occupied & chess.BB_SQUARES[target]:
+                    break
+                power *= max(0.0, 1 - king[target] - pawns[target] - pieces[target])
+                if not power:
+                    break
     for square, density in enumerate(king):
-        if density <= 0:
-            continue
-        for target in chess.SQUARES:
-            if chess.square_distance(square, target) == 1:
-                control[target] += density * 0.35
+        if density:
+            for target in chess.scan_forward(chess.BB_KING_ATTACKS[square]):
+                control[target] += density
     return tuple(control)
-
-
-def _generic_piece_attack_factor(*, board: chess.Board, source: chess.Square, target: chess.Square) -> float:
-    if source == target:
-        return 0.0
-    if _is_knight_move(source, target):
-        return 0.24
-    if _is_slider_line(source, target):
-        between = tuple(chess.SquareSet(chess.between(source, target)))
-        visible_blockers = sum(1 for square in between if board.piece_at(square) is not None)
-        return 0.32 / (1.0 + visible_blockers)
-    if chess.square_distance(source, target) == 1:
-        return 0.08
-    return 0.0
 
 
 def _open_files(*, board: chess.Board, color: chess.Color, opponent_pawns: tuple[float, ...]) -> tuple[float, ...]:
     files: list[float] = []
     for file in range(8):
         own_pawn_count = sum(
-            1
-            for rank in range(8)
-            if board.piece_at(chess.square(file, rank)) == chess.Piece(chess.PAWN, color)
+            1 for rank in range(8) if board.piece_at(chess.square(file, rank)) == chess.Piece(chess.PAWN, color)
         )
         if own_pawn_count:
             files.append(0.0)
@@ -453,18 +466,6 @@ def _matrix(values: tuple[float, ...]) -> tuple[float, ...]:
 
 def _possible_squares(values: tuple[float, ...], *, threshold: float) -> tuple[chess.Square, ...]:
     return tuple(square for square, value in enumerate(values) if value > threshold)
-
-
-def _is_knight_move(source: chess.Square, target: chess.Square) -> bool:
-    file_delta = abs(chess.square_file(source) - chess.square_file(target))
-    rank_delta = abs(chess.square_rank(source) - chess.square_rank(target))
-    return (file_delta, rank_delta) in {(1, 2), (2, 1)}
-
-
-def _is_slider_line(source: chess.Square, target: chess.Square) -> bool:
-    file_delta = abs(chess.square_file(source) - chess.square_file(target))
-    rank_delta = abs(chess.square_rank(source) - chess.square_rank(target))
-    return file_delta == 0 or rank_delta == 0 or file_delta == rank_delta
 
 
 def _clamp_probability(value: float) -> float:

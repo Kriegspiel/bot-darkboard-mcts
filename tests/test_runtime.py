@@ -280,7 +280,7 @@ def test_maybe_play_game_retries_ranked_attempts_until_one_completes() -> None:
     assert [path for path, _ in posts] == ["/game/game-1/move", "/game/game-1/move"]
     assert {payload["uci"] for _, payload in posts if payload is not None} == {"d2d4", "e2e4"}
     assert saved["your_fen"] == state["your_fen"]
-    assert saved["observed_referee_log_size"] == 1
+    assert saved["observed_referee_log_size"] == 2
     sleep_mock.assert_called_once_with(api.FAILED_MOVE_RETRY_DELAY_SECONDS)
 
 
@@ -494,3 +494,56 @@ def test_profile_opt_in_retries_without_stopping_play():
         api.run_loop(2)
     assert post.call_args_list == [call("/bots/profile", {"follow_human_spectators": True})] * 2
     assert scheduler.return_value.reconcile.call_count == 3
+
+
+def test_rejected_attempt_uses_private_evidence_to_reorder_remaining_actions(monkeypatch):
+    from darkboard_mcts.evidence import referee_events
+
+    state = {
+        "game_id": "retry", "state": "active", "turn": "white", "your_color": "white", "possible_actions": ["move"],
+        "your_fen": "8/8/8/8/8/8/3P4/4K3 w - - 0 1", "allowed_moves": ["d2d4", "d2d3", "e1e2"],
+        "referee_turns": [{"black": [{"actor": "opponent", "kind": "move", "message": "Opponent move"}]}],
+    }
+    decisions = []
+    sent = []
+
+    def rank(belief):
+        decisions.append(belief)
+        return ("d2d4", "d2d3", "e1e2") if len(decisions) == 1 else ("e1e2", "d2d3")
+
+    def post(path, payload):
+        sent.append(payload["uci"])
+        return {"move_done": len(sent) > 1}
+
+    monkeypatch.setattr(api, "ranked_actions", rank)
+    monkeypatch.setattr(api, "get_json", lambda path: state)
+    monkeypatch.setattr(api, "post_json", post)
+    monkeypatch.setattr(api.time, "sleep", lambda delay: None)
+    assert api.maybe_play_game("retry")
+    assert sent == ["d2d4", "e1e2"]
+    assert decisions[1].legal_actions == ("d2d3", "e1e2")
+    assert decisions[1].opponent_pieces != decisions[0].opponent_pieces
+    rejection = referee_events(decisions[1])[-1]
+    assert rejection.ours and not rejection.move_done and rejection.uci == "d2d4"
+
+
+def test_retry_pacing_uses_fresh_clock_and_never_increases_search_budget(monkeypatch):
+    state = {
+        "state": "active", "turn": "black", "your_color": "black", "possible_actions": ["move"],
+        "your_fen": "4k3/3p4/8/8/8/8/8/8 b - - 0 1", "allowed_moves": ["d7d5", "d7d6"],
+        "clock": {"white_remaining": 100.0, "black_remaining": 30.0, "opening_remaining": 4.0},
+    }
+    budgets = []
+    def rank(belief, *, config):
+        budgets.append(config.time_budget_seconds)
+        return belief.legal_actions
+
+    results = iter([{"move_done": False, "clock": {"black_remaining": 0.8}}, {"move_done": True}])
+    monkeypatch.setattr(api, "ranked_actions", rank)
+    monkeypatch.setattr(api, "get_json", lambda path: state)
+    monkeypatch.setattr(api, "post_json", lambda path, payload: next(results))
+    monkeypatch.setenv("DARKBOARD_MCTS_TIME_BUDGET_SECONDS", "0.1")
+    with patch.object(api.time, "sleep") as sleep:
+        assert api.maybe_play_game("low-clock")
+        sleep.assert_not_called()
+    assert budgets == [0.1, 0.0]

@@ -86,3 +86,77 @@ def test_local_benchmark_cli_streams_records_and_progress(tmp_path, capsys) -> N
     assert len(records) == 1
     assert json.loads(manifest_path.read_text())["required_matchups"][0]["target_games"] == 1
     assert '"completed_records": 1' in capsys.readouterr().out
+
+
+def test_projection_redacts_private_attempts_and_keeps_public_check_and_status():
+    from darkboard_mcts.local_benchmark import _viewer_referee_log
+
+    records = [
+        {"ply": 1, "color": "white", "uci": "e2e4", "move_done": True},
+        {"ply": 2, "color": "black", "uci": "a7a4", "move_done": False},
+        {
+            "ply": 3,
+            "color": "black",
+            "uci": "b8c6",
+            "move_done": True,
+            "checks": ["CHECK_FILE", "CHECK_KNIGHT"],
+            "next_turn_pawn_tries": 2,
+        },
+        {"ply": 4, "color": "white", "uci": "e4d5", "move_done": False},
+    ]
+    white = _viewer_referee_log(records, viewer_color="white")
+    black = _viewer_referee_log(records, viewer_color="black")
+    assert [r["ply"] for r in white] == [1, 2, 3]
+    assert [r["ply"] for r in black] == [1, 2, 2]
+    assert "a7a4" not in str(white) and "b8c6" not in str(white)
+    assert "e4d5" not in str(black) and "e2e4" not in str(black)
+    assert white[-1]["move_uci"] == "e4d5"
+    assert white[1]["checks"] == ["CHECK_FILE", "CHECK_KNIGHT"]
+    assert white[1]["next_turn_pawn_tries"] == 2
+    assert white == _viewer_referee_log([records[0], *records[2:]], viewer_color="white")
+
+
+def test_local_heuristic_keeps_alternatives_when_priority_attempt_is_rejected():
+    import random
+    from darkboard_mcts.local_benchmark import _simple_heuristic_attempts
+
+    state = {
+        "your_color": "white",
+        "allowed_moves": ["e7e8q", "a2a3", "d2c3"],
+        "referee_log": [{"color": "black", "capture_square": "c3"}],
+    }
+    actions = _simple_heuristic_attempts(state, rng=random.Random(3))
+    assert actions[0] == "d2c3"
+    assert sorted(actions) == sorted(state["allowed_moves"])
+    state["referee_log"].append({"color": "black", "move_done": True})
+    assert _simple_heuristic_attempts(state, rng=random.Random(3))[0] == "e7e8q"
+
+
+def test_direct_local_game_honors_explicit_search_config_without_mutating_env(monkeypatch):
+    from darkboard_mcts import local_benchmark as local
+    from darkboard_mcts.mcts import MCTSConfig
+
+    seen = []
+
+    def rank(belief, *, config):
+        seen.append(config)
+        return ("e2e4",)
+
+    monkeypatch.setenv("DARKBOARD_MCTS_SELECTION_RULE", "value")
+    monkeypatch.setattr(local, "ranked_actions", rank)
+    bot = PlayerSpec("darkboardmcts", "darkboard")
+    row = play_local_game(
+        game_code="CONFIG",
+        benchmark_bot=bot,
+        white=bot,
+        black=PlayerSpec("randobot", "random"),
+        seed=42,
+        time_budget_seconds=0.2,
+        mcts_max_iterations=17,
+        selection_rule="visits",
+        engine_commit=None,
+        max_plies=1,
+    )
+    assert seen == [MCTSConfig(seed=42, time_budget_seconds=0.2, max_iterations=17, selection_rule="visits")]
+    assert MCTSConfig.from_env().selection_rule == "value"
+    assert row["benchmark"]["runner_version"] == 2

@@ -79,7 +79,7 @@ def test_metaposition_penalizes_expected_opponent_promotion_pressure() -> None:
         color=chess.WHITE,
         visible_fen="8/8/8/8/8/8/8/4K3 w - - 0 1",
         legal_actions=("e1e2",),
-        opponent_pawns=matrix(chess.E2, 1.0),
+        opponent_pawns=matrix(chess.A2, 1.0),
     )
 
     safe_score = ranked_action_scores(safe)[0]
@@ -118,3 +118,30 @@ def test_mcts_legal_leaf_branches_include_metaposition_adjustment() -> None:
 
     assert score.metaposition_adjustment > 0
     assert quiet.value >= score.development + score.metaposition_adjustment
+
+
+def test_age_map_counts_opposing_turns_and_only_certified_observations():
+    from darkboard_mcts.metaposition import observation_ages
+
+    belief = BeliefState(
+        chess.WHITE,
+        "8/8/8/8/8/8/8/R6K w - - 0 1",
+        ("a1a3", "a1c1"),
+        referee_log=(
+            {"actor": "opponent", "move_done": True},
+            {"actor": "self", "move_done": True, "move_uci": "a3a1"},
+            {"actor": "opponent", "move_done": True, "capture_square": "f4"},
+            {"actor": "self", "move_done": False, "move_uci": "a1c1"},
+        ),
+    )
+    ages = observation_ages(belief)
+    assert ages[chess.A2] == 1
+    assert ages[chess.F4] == 0
+    assert ages[chess.C1] == 2
+    scores = {s.uci: s.information_gain for s in ranked_action_scores(belief)}
+    assert scores["a1c1"] > scores["a1a3"] > 0
+
+
+def test_a_captured_pawn_no_longer_has_promotion_pressure():
+    belief = BeliefState(chess.WHITE, "8/8/8/8/8/8/8/4K3 w - - 0 1", ("e1e2",), opponent_pawns=matrix(chess.E2, 1.0))
+    assert ranked_action_scores(belief)[0].promotion_pressure == 0

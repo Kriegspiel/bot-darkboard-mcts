@@ -11,7 +11,6 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import as_completed
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import importlib.util
@@ -25,9 +24,10 @@ from typing import Any, TypeVar
 import chess
 
 from darkboard_mcts.belief import BeliefState
-from darkboard_mcts.evidence import apply_move_result_evidence
+from darkboard_mcts.api import serialize_belief
+from darkboard_mcts.mcts import MCTSConfig
 from darkboard_mcts.evidence import restore_belief_snapshot
-from darkboard_mcts.search import ranked_actions
+from darkboard_mcts.search import after_attempt, ranked_actions
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -38,9 +38,9 @@ DEFAULT_SELF_USERNAME = "darkboardmcts-self"
 DEFAULT_MATCHUPS = (DEFAULT_RANDOM_USERNAME, DEFAULT_SIMPLE_USERNAME, DEFAULT_SELF_USERNAME)
 DEFAULT_TIME_BUDGET_SECONDS = 1.0
 DEFAULT_MCTS_MAX_ITERATIONS = 384
-DEFAULT_SELECTION_RULE = "value"
+DEFAULT_SELECTION_RULE = "visits"
 DEFAULT_MAX_PLIES = 700
-BENCHMARK_RUNNER_VERSION = 1
+BENCHMARK_RUNNER_VERSION = 2
 T = TypeVar("T")
 
 
@@ -203,12 +203,7 @@ def _iter_play_jobs(jobs: Sequence[dict[str, Any]], *, workers: int) -> Iterator
 
 
 def _play_job(job: dict[str, Any]) -> dict[str, Any]:
-    with _temporary_darkboard_env(
-        time_budget_seconds=float(job["time_budget_seconds"]),
-        max_iterations=int(job["mcts_max_iterations"]),
-        selection_rule=str(job["selection_rule"]),
-    ):
-        return play_local_game(**job)
+    return play_local_game(**job)
 
 
 def play_local_game(
@@ -226,6 +221,12 @@ def play_local_game(
 ) -> dict[str, Any]:
     """Play one local Wild 16 game and return an archive-shaped record."""
 
+    config = MCTSConfig(
+        time_budget_seconds=time_budget_seconds,
+        max_iterations=mcts_max_iterations,
+        selection_rule=selection_rule,
+        seed=seed,
+    )
     game = Wild16Game()
     ctx = GameContext(
         game_code=game_code,
@@ -251,13 +252,19 @@ def play_local_game(
             move_number=completed_plies + 1,
             move_records=move_records,
         )
-        attempts = _rank_attempts(player, state=state, ctx=ctx)
+        belief = None
+        if player.policy == "darkboard":
+            belief = restore_belief_snapshot(BeliefState.from_api_state(state), ctx.bot_beliefs.get(color))
+            attempts = ranked_actions(belief, config=config)
+        else:
+            attempts = _rank_attempts(player, state=state, ctx=ctx)
         if not attempts:
             terminal_reason = "no_attempts"
             break
 
         completed_this_turn = False
-        for uci in attempts:
+        while attempts:
+            uci, attempts = attempts[0], attempts[1:]
             result = _attempt_move(game, uci)
             record = _move_record(
                 ply=len(move_records) + 1,
@@ -266,8 +273,11 @@ def play_local_game(
                 result=result,
             )
             move_records.append(record)
-            if player.policy == "darkboard":
-                _update_darkboard_belief(ctx, color=color, uci=uci, result=result)
+            if belief is not None:
+                belief = after_attempt(belief, uci, result)
+                ctx.bot_beliefs[color] = serialize_belief(belief)
+                if not result.get("move_done") and not game.game_over:
+                    attempts = ranked_actions(belief, config=config)
             if result.get("move_done"):
                 completed_plies += 1
                 completed_this_turn = True
@@ -392,48 +402,7 @@ def _rank_attempts(player: PlayerSpec, *, state: dict[str, Any], ctx: GameContex
         return tuple(moves)
     if player.policy == "simple":
         return tuple(_simple_heuristic_attempts(state, rng=ctx.rng))
-    if player.policy == "darkboard":
-        belief = BeliefState.from_api_state(state, ruleset="wild16")
-        belief = restore_belief_snapshot(belief, ctx.bot_beliefs.get(str(state.get("your_color"))))
-        ctx.bot_beliefs[str(state.get("your_color"))] = _serialize_belief(belief)
-        return ranked_actions(belief)
     raise ValueError(f"unsupported policy: {player.policy}")
-
-
-def _update_darkboard_belief(ctx: GameContext, *, color: str, uci: str, result: dict[str, Any]) -> None:
-    snapshot = ctx.bot_beliefs.get(color)
-    if not isinstance(snapshot, dict):
-        return
-    belief = BeliefState(
-        color=chess.WHITE if color == "white" else chess.BLACK,
-        visible_fen=str(snapshot.get("your_fen") or ""),
-        legal_actions=tuple(snapshot.get("legal_actions") or ()),
-        ruleset=str(snapshot.get("ruleset") or "wild16"),
-        ply=int(snapshot.get("ply") or 1),
-        game_id=str(snapshot.get("game_id") or ctx.game_code),
-        possible_actions=tuple(snapshot.get("possible_actions") or ()),
-        observed_referee_log_size=int(snapshot.get("observed_referee_log_size") or 0),
-        opponent_king=tuple(float(value) for value in snapshot.get("opponent_king", (0.0,) * 64)),
-        opponent_pawns=tuple(float(value) for value in snapshot.get("opponent_pawns", (0.0,) * 64)),
-        opponent_pieces=tuple(float(value) for value in snapshot.get("opponent_pieces", (0.0,) * 64)),
-    )
-    ctx.bot_beliefs[color] = _serialize_belief(apply_move_result_evidence(belief, uci=uci, result=result))
-
-
-def _serialize_belief(belief: BeliefState) -> dict[str, Any]:
-    return {
-        "game_id": belief.game_id,
-        "ruleset": belief.ruleset,
-        "color": "white" if belief.color == chess.WHITE else "black",
-        "ply": belief.ply,
-        "your_fen": belief.your_fen,
-        "legal_actions": list(belief.legal_actions),
-        "possible_actions": list(belief.possible_actions),
-        "observed_referee_log_size": belief.observed_referee_log_size,
-        "opponent_king": list(belief.opponent_king),
-        "opponent_pawns": list(belief.opponent_pawns),
-        "opponent_pieces": list(belief.opponent_pieces),
-    }
 
 
 def _state_payload(
@@ -491,6 +460,11 @@ def _attempt_move(game: Wild16Game, move_uci: str) -> dict[str, Any]:
     return {
         "move_done": bool(answer.move_done),
         "announcement": answer.main_announcement.name,
+        "checks": [
+            check.name
+            for check in (answer.check_1, answer.check_2)
+            if isinstance(check, SpecialCaseAnnouncement) and check != SpecialCaseAnnouncement.NONE
+        ],
         "special_announcement": None if special in {None, SpecialCaseAnnouncement.NONE} else special.name,
         "capture_square": chess.square_name(answer.capture_at_square) if answer.capture_at_square is not None else None,
         "captured_piece_announcement": (
@@ -510,6 +484,7 @@ def _move_record(*, ply: int, color: str, uci: str, result: dict[str, Any]) -> d
         "question_type": "COMMON",
         "uci": uci,
         "announcement": result.get("announcement"),
+        "checks": result.get("checks", []),
         "special_announcement": result.get("special_announcement"),
         "capture_square": result.get("capture_square"),
         "captured_piece_announcement": result.get("captured_piece_announcement"),
@@ -521,12 +496,16 @@ def _move_record(*, ply: int, color: str, uci: str, result: dict[str, Any]) -> d
 
 def _viewer_referee_log(move_records: Sequence[dict[str, Any]], *, viewer_color: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    ply = 1
     for record in move_records:
         if record.get("color") != viewer_color and not bool(record.get("move_done")):
             continue
         out.append(
             {
-                "ply": record.get("ply"),
+                "ply": ply,
+                **({"move_uci": record.get("uci")} if record.get("color") == viewer_color else {}),
+                "checks": record.get("checks", []),
+                "next_turn_pawn_tries": record.get("next_turn_pawn_tries"),
                 "color": record.get("color"),
                 "announcement": record.get("announcement"),
                 "special_announcement": record.get("special_announcement"),
@@ -535,6 +514,8 @@ def _viewer_referee_log(move_records: Sequence[dict[str, Any]], *, viewer_color:
                 "move_done": record.get("move_done"),
             }
         )
+        if record.get("move_done"):
+            ply += 1
     return out
 
 
@@ -565,18 +546,16 @@ def _material_side_payload(side: Any) -> dict[str, int | None]:
 
 
 def _simple_heuristic_attempts(state: dict[str, Any], *, rng: random.Random) -> tuple[str, ...]:
-    special_moves = _priority_moves(state)
-    if special_moves:
-        return tuple(special_moves)
-
-    sequence: list[str] = []
+    sequence = _priority_moves(state)
     excluded: set[str] = set()
     while True:
-        ranked_pieces = [square for square, _moves in _piece_move_groups(state.get("allowed_moves", [])) if square not in excluded]
+        ranked_pieces = [
+            square for square, _moves in _piece_move_groups(state.get("allowed_moves", [])) if square not in excluded
+        ]
         piece = _choose_geometric_item(ranked_pieces, rng=rng)
         if piece is None:
             return tuple(sequence)
-        sequence.extend(_moves_for_piece(state, piece))
+        sequence.extend(move for move in _moves_for_piece(state, piece) if move not in sequence)
         excluded.add(piece)
 
 
@@ -584,7 +563,11 @@ def _priority_moves(state: dict[str, Any]) -> list[str]:
     recaptures = _recapture_moves(state)
     if recaptures:
         return recaptures
-    promotions = [move for move in state.get("allowed_moves", []) if isinstance(move, str) and len(move) >= 5 and move[4].lower() == "q"]
+    promotions = [
+        move
+        for move in state.get("allowed_moves", [])
+        if isinstance(move, str) and len(move) >= 5 and move[4].lower() == "q"
+    ]
     return _sort_moves_longest_first(promotions)
 
 
@@ -610,6 +593,7 @@ def _last_opponent_capture_square(state: dict[str, Any]) -> str | None:
         capture_square = entry.get("capture_square")
         if isinstance(capture_square, str) and capture_square.strip():
             return capture_square.strip().lower()
+        return None
     return None
 
 
@@ -623,7 +607,12 @@ def _piece_move_groups(allowed_moves: Iterable[str]) -> list[tuple[str, list[str
 
 def _moves_for_piece(state: dict[str, Any], square: str) -> list[str]:
     target_square = square.strip().lower()
-    return [move for origin, moves in _piece_move_groups(state.get("allowed_moves", [])) if origin == target_square for move in moves]
+    return [
+        move
+        for origin, moves in _piece_move_groups(state.get("allowed_moves", []))
+        if origin == target_square
+        for move in moves
+    ]
 
 
 def _sort_moves_longest_first(allowed_moves: Iterable[str]) -> list[str]:
@@ -703,30 +692,6 @@ def _game_code(opponent: str, index: int) -> str:
     }
     prefix = prefixes.get(opponent, "DBX")
     return f"{prefix}{index:04d}"
-
-
-@contextmanager
-def _temporary_darkboard_env(
-    *,
-    time_budget_seconds: float,
-    max_iterations: int,
-    selection_rule: str,
-) -> Iterable[None]:
-    keys = {
-        "DARKBOARD_MCTS_TIME_BUDGET_SECONDS": str(time_budget_seconds),
-        "DARKBOARD_MCTS_MAX_ITERATIONS": str(max_iterations),
-        "DARKBOARD_MCTS_SELECTION_RULE": selection_rule,
-    }
-    previous = {key: os.environ.get(key) for key in keys}
-    try:
-        os.environ.update(keys)
-        yield
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
 
 def write_jsonl(path: str | Path, records: Sequence[dict[str, Any]]) -> None:

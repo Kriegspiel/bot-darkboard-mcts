@@ -15,11 +15,11 @@ WILD16_RULESET = "wild16"
 
 @dataclass(frozen=True)
 class BeliefState:
-    """Player-visible state plus opponent probability placeholders.
+    """Player-visible state and marginal opponent occupation probabilities.
 
     The public Darkboard papers describe three 8x8 probability matrices for the
-    opponent king, pawns, and other pieces. This first value object reserves that
-    shape while keeping the scaffold intentionally small.
+    opponent king, pawns, and other pieces. Each matrix sums to the number
+    of men in that class. Their combined mass at a square is at most one.
     """
 
     color: chess.Color
@@ -41,7 +41,7 @@ class BeliefState:
 
     def __post_init__(self) -> None:
         if self.ruleset != WILD16_RULESET:
-            raise ValueError(f"only {WILD16_RULESET!r} is supported in this scaffold")
+            raise ValueError(f"only {WILD16_RULESET!r} is supported by this bot")
         if len(self.opponent_king) != 64:
             raise ValueError("opponent_king must contain 64 probabilities")
         if len(self.opponent_pawns) != 64:
@@ -58,7 +58,7 @@ class BeliefState:
 
     @classmethod
     def from_api_state(cls, state: dict, *, ruleset: str | None = None) -> "BeliefState":
-        """Build a scaffold belief state from a Kriegspiel API state payload."""
+        """Build a player-visible belief state from a Kriegspiel API state payload."""
         color_name = str(state.get("your_color") or "").lower()
         if color_name not in {"white", "black"}:
             raise ValueError("state must include your_color as white or black")
@@ -70,13 +70,19 @@ class BeliefState:
         referee_log = state.get("referee_log") if isinstance(state.get("referee_log"), list) else []
         referee_turns = state.get("referee_turns") if isinstance(state.get("referee_turns"), list) else []
         visible_fen = str(state.get("your_fen") or state.get("visible_fen") or "")
-        priors = opponent_priors(visible_fen=visible_fen, color=color, material_summary=material_summary)
+        ply = int(state.get("ply") or state.get("move_number") or 1)
+        priors = opponent_priors(
+            visible_fen=visible_fen,
+            color=color,
+            material_summary=material_summary,
+            opening=ply == (1 if color else 2),
+        )
         return cls(
             color=color,
             visible_fen=visible_fen,
             legal_actions=legal_actions,
             ruleset=str(ruleset or state.get("rule_variant") or WILD16_RULESET),
-            ply=int(state.get("ply") or state.get("move_number") or 1),
+            ply=ply,
             game_id=str(state.get("game_id") or ""),
             game_state=str(state.get("state") or ""),
             turn=str(state.get("turn")) if state.get("turn") is not None else None,
