@@ -5,7 +5,7 @@ import json
 import tempfile
 import threading
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import chess
 
@@ -384,7 +384,8 @@ def test_open_bot_lobby_candidates_only_include_wild16_bot_games() -> None:
     assert [game["game_code"] for game in candidates] == ["WLD123"]
 
 
-def test_runner_scheduler_starts_one_runner_per_game_without_duplicates() -> None:
+@patch.object(api, "post_json")
+def test_runner_scheduler_starts_one_runner_per_game_without_duplicates(post) -> None:
     class FakeRunner:
         def __init__(self, game_ref: str) -> None:
             self.game_ref = game_ref
@@ -439,6 +440,28 @@ def test_runner_scheduler_starts_one_runner_per_game_without_duplicates() -> Non
 
     assert "g1" not in scheduler.runners
     assert "g2" in scheduler.runners
+    assert post.call_args_list == [
+        call("/game/g1/spectators", {"mode": "public"}, timeout=2),
+        call("/game/g2/spectators", {"mode": "public"}, timeout=2),
+    ]
+    assert scheduler.spectators_synced == {"g2"}
+
+
+def test_public_spectators_retry_independently_after_starting_play() -> None:
+    runner = Mock()
+    runner.is_alive.return_value = True
+    scheduler = api.GameRunnerScheduler(poll_seconds=2, runner_factory=lambda ref: runner)
+    games = [{"state": "active", "game_code": "ABC123"}, {"state": "completed", "game_id": "old"}]
+    with patch.object(api, "post_json", side_effect=[api.requests.Timeout(), {}]) as post:
+        scheduler.reconcile(games)
+        runner.start.assert_called_once()
+        assert not scheduler.spectators_synced
+        scheduler.reconcile(games)
+        scheduler.reconcile(games)
+        scheduler.reconcile([])
+    assert post.call_args_list == [call("/game/ABC123/spectators", {"mode": "public"}, timeout=2)] * 2
+    runner.start.assert_called_once()
+    assert not scheduler.spectators_synced
 
 
 def test_one_slow_game_runner_does_not_block_another_runner() -> None:
