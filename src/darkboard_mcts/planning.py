@@ -9,6 +9,7 @@ import chess
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ActionScore
 from darkboard_mcts.evidence import RefereeEvent, check_direction, last_opponent_move, referee_events
+from darkboard_mcts.king_endgame import mating_net_mass
 from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, project_move
 from darkboard_mcts.strategy import defended_after, turn_memory
 
@@ -85,6 +86,8 @@ def apply_priority_plan(
         priority = _pawn_priority(belief, board, event, moves, scores, priority or actions[0]) or priority
     elif belief.ruleset == "berkeley":
         priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
+    elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
+        priority = _mating_net(belief, board, moves, scores)
     if priority:
         if deadline is not None and time.monotonic() >= deadline:
             return actions
@@ -147,6 +150,38 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _mating_net(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """Favor a likely check that also takes away every king escape."""
+    side = belief.material_summary.get("black" if belief.color else "white")
+    if not isinstance(side, dict) or side.get("pieces_remaining") != 2 or side.get("pawns_captured") != 7:
+        return None
+    # A hidden promotion can leave the pawn estimate on the last rank
+    # before promotion. Require most of the estimate farther back.
+    seventh = chess.BB_RANK_2 if belief.color else chess.BB_RANK_7
+    advanced = sum(belief.opponent_pawns[sq] for sq in chess.scan_forward(seventh))
+    if sum(belief.opponent_pawns) - advanced <= 0.5:
+        return None
+    choice = None
+    best = 0.0
+    for uci, move in moves.items():
+        if (
+            uci not in scores
+            or scores[uci].legal_probability < 0.5
+            or scores[uci].check_probability < 0.5
+            or board.piece_type_at(move.from_square) not in (chess.ROOK, chess.QUEEN)
+        ):
+            continue
+        mass = mating_net_mass(belief, board, move)
+        if mass > best:
+            best, choice = mass, uci
+    return choice
 
 
 def _promotion_probe(

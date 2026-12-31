@@ -1,5 +1,19 @@
 # Release Notes
 
+## 1.6.8 — Wild 16 mating nets
+
+- When the opponent has two men left and seven pawn captures have
+  been announced, look for a queen or rook check that also covers
+  the king’s escape squares. Skip this priority if the same move
+  could trap a king without check or let it take a major piece.
+- A hidden promotion can leave the pawn estimate one step from the
+  back rank. Require most of the pawn estimate farther back. Another
+  man may still intervene or cause a retry. See the
+  [model and limits](docs/paper-guide.md#wild-16-mating-nets-in-168).
+- Check evasions, pawn tries, the confirmed lone-king search and
+  the static fallback retain their priorities. No changes to
+  Cincinnati, Berkeley, clock limits, dependencies or checkpoints.
+
 ## 1.6.7 — Berkeley queen and rook safety
 
 - If the referee recently refused a king step, prefer moving the same
