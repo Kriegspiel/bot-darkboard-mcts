@@ -1,4 +1,4 @@
-"""Darkboard-inspired Wild 16 Kriegspiel bot."""
+"""Darkboard-inspired Kriegspiel bot for Wild 16, Cincinnati and Berkeley."""
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.search import choose_action

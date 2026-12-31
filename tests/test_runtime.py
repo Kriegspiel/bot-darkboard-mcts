@@ -34,12 +34,12 @@ def test_runtime_paths_isolate_instance_env_and_state() -> None:
             assert json.loads(state_path.read_text(encoding="utf-8"))["token"] == "token-1"
 
 
-def test_supported_rule_variants_are_wild16_only() -> None:
+def test_supported_rule_variants_respect_allowlist() -> None:
     with patch.dict(os.environ, {"KRIEGSPIEL_SUPPORTED_RULE_VARIANTS": "berkeley,wild16,cincinnati"}, clear=True):
-        assert api.supported_rule_variants() == ["wild16"]
+        assert api.supported_rule_variants() == ["berkeley", "wild16", "cincinnati"]
 
 
-def test_register_bot_advertises_wild16_and_lists_by_default() -> None:
+def test_register_bot_advertises_all_rulesets_and_lists_by_default() -> None:
     posts: list[dict] = []
 
     class FakeResponse:
@@ -65,7 +65,7 @@ def test_register_bot_advertises_wild16_and_lists_by_default() -> None:
                 with patch.object(api.requests, "post", side_effect=fake_post):
                     api.register_bot()
 
-    assert posts[0]["json"]["supported_rule_variants"] == ["wild16"]
+    assert posts[0]["json"]["supported_rule_variants"] == ["wild16", "cincinnati", "berkeley"]
     assert posts[0]["json"]["listed"] is True
     assert "headers" not in posts[0]
 
@@ -362,14 +362,14 @@ def test_maybe_play_game_persists_failed_attempt_evidence() -> None:
     assert saved["observed_referee_log_size"] == 1
 
 
-def test_maybe_play_game_skips_non_wild16_games() -> None:
+def test_maybe_play_game_skips_unsupported_games() -> None:
     with patch.object(api, "get_json") as get_json:
-        assert api.maybe_play_game({"game_id": "game-1", "rule_variant": "berkeley"}) is False
+        assert api.maybe_play_game({"game_id": "game-1", "rule_variant": "berkeley_any"}) is False
 
     get_json.assert_not_called()
 
 
-def test_open_bot_lobby_candidates_only_include_wild16_bot_games() -> None:
+def test_open_bot_lobby_candidates_only_include_supported_bot_games() -> None:
     with patch.dict(os.environ, {"KRIEGSPIEL_BOT_USERNAME": "darkboardmcts"}):
         candidates = api.open_bot_lobby_candidates(
             [
@@ -410,7 +410,7 @@ def test_runner_scheduler_starts_one_runner_per_game_without_duplicates(post) ->
 
     created: dict[str, FakeRunner] = {}
 
-    def runner_factory(game_ref: str) -> FakeRunner:
+    def runner_factory(game_ref: str, **kwargs) -> FakeRunner:
         runner = FakeRunner(game_ref)
         created[game_ref] = runner
         return runner
@@ -450,7 +450,7 @@ def test_runner_scheduler_starts_one_runner_per_game_without_duplicates(post) ->
 def test_public_spectators_retry_independently_after_starting_play() -> None:
     runner = Mock()
     runner.is_alive.return_value = True
-    scheduler = api.GameRunnerScheduler(poll_seconds=2, runner_factory=lambda ref: runner)
+    scheduler = api.GameRunnerScheduler(poll_seconds=2, runner_factory=lambda ref, **kw: runner)
     games = [{"state": "active", "game_code": "ABC123"}, {"state": "completed", "game_id": "old"}]
     with patch.object(api, "post_json", side_effect=[api.requests.Timeout(), {}]) as post:
         scheduler.reconcile(games)
@@ -473,8 +473,8 @@ def test_one_slow_game_runner_does_not_block_another_runner() -> None:
         game_ref = path.split("/")[2]
         return {"state": "active", "turn": "white", "your_color": "white", "game_id": game_ref}
 
-    def fake_maybe_play_game(game_ref: str) -> bool:
-        if game_ref == "slow":
+    def fake_maybe_play_game(game: dict) -> bool:
+        if game["game_id"] == "slow":
             slow_started.set()
             release_slow.wait(timeout=1)
             return True
@@ -515,7 +515,9 @@ def test_profile_opt_in_retries_without_stopping_play():
         pytest.raises(KeyboardInterrupt),
     ):
         api.run_loop(2)
-    assert post.call_args_list == [call("/bots/profile", {"follow_human_spectators": True})] * 2
+    assert post.call_args_list == [
+        call("/bots/profile", {"follow_human_spectators": True, "supported_rule_variants": ["wild16", "cincinnati", "berkeley"]})
+    ] * 2
     assert scheduler.return_value.reconcile.call_count == 3
 
 

@@ -150,7 +150,7 @@ def search(belief: BeliefState, *, config: MCTSConfig | None = None) -> MCTSResu
         ending = rank_king_endgame(belief, actions, deadline=deadline)
         if ending:
             return result(ending, endgame=True)
-        root = build_root(scores)
+        root = build_root(scores, typed_captures=belief.ruleset != "berkeley")
         root.belief = replace(belief, legal_actions=actions)
         root.board = board
         last = last_opponent_move(belief)
@@ -175,16 +175,22 @@ def search(belief: BeliefState, *, config: MCTSConfig | None = None) -> MCTSResu
         return result(actions, fallback=True)
 
 
-def build_root(scores: tuple[ActionScore, ...]) -> RootNode:
-    return RootNode({score.uci: _action_node(score) for score in scores})
+def build_root(scores: tuple[ActionScore, ...], *, typed_captures: bool = True) -> RootNode:
+    return RootNode({score.uci: _action_node(score, typed_captures=typed_captures) for score in scores})
 
 
-def _action_node(score: ActionScore) -> ActionNode:
+def _action_node(score: ActionScore, *, typed_captures: bool = True) -> ActionNode:
     """Partition own messages. A check may accompany either capture class."""
     legal = _clamp(score.legal_probability)
     check = _clamp(score.check_probability)
     capture = _clamp(score.capture_probability)
     pawn = min(capture, _clamp(score.pawn_capture_probability))
+    capture_reward = score.piece_reward
+    if not typed_captures and capture:
+        # Berkeley gives a single observation. Keep the expected gain, but
+        # never let a continuation condition on which hidden victim was taken.
+        capture_reward = (pawn * score.pawn_reward + (capture - pawn) * score.piece_reward) / capture
+        pawn = 0.0
     # Keep the metaposition and strategic priors at the root. Tactical gains
     # and losses are scored on the events where they occur, exactly once.
     base = score.development + score.endgame_urgency + score.decision_adjustment
@@ -202,7 +208,7 @@ def _action_node(score: ActionScore) -> ActionNode:
     for kind, mass, reward in (
         ("quiet", 1 - capture, 0.0),
         ("pawn_capture", pawn, score.pawn_reward),
-        ("capture", capture - pawn, score.piece_reward),
+        ("capture", capture - pawn, capture_reward),
     ):
         for checking, fraction in ((False, 1 - check), (True, check)):
             probability = legal * mass * fraction
@@ -299,7 +305,9 @@ def _successor(node: RootNode, action: ActionNode, own: OwnOutcomeNode, reply: O
         move_done=own.name != "illegal",
         uci=action.uci,
         capture_square=move.to_square if captured else None,
-        captured_kind=("PAWN" if own.name.startswith("pawn") else "PIECE") if captured else None,
+        captured_kind=(
+            ("PAWN" if own.name.startswith("pawn") else "PIECE") if captured and belief.ruleset != "berkeley" else None
+        ),
         checks=("CHECK",) if "check" in own.name else (),
     )
     updated = condition_attempt(belief, board, action.uci, event)
@@ -346,7 +354,7 @@ def _inner_action(node: RootNode, weights: OutcomeModelWeights) -> ActionNode:
         illegal_cost=weights.illegal_attempt_penalty,
         development=PIECE_VALUES[move.promotion] - PIECE_VALUES[chess.PAWN] if move.promotion else 0.0,
     )
-    action = _action_node(score)
+    action = _action_node(score, typed_captures=node.belief.ruleset != "berkeley")
     node.children[action.uci] = action
     return action
 

@@ -35,9 +35,18 @@ class RefereeEvent:
     captured_kind: str | None = None
     pawn_tries: int | None = None
     is_status: bool = False
+    has_pawn_capture: bool | None = None
+
+    @property
+    def minimum_pawn_tries(self) -> int | None:
+        """Cincinnati announces existence. Only Wild 16 supplies an exact count."""
+        if self.pawn_tries is not None:
+            return self.pawn_tries
+        return int(self.has_pawn_capture) if self.has_pawn_capture is not None else None
 
 
-def _event(item: Mapping[str, Any], color: chess.Color, side: str | None = None) -> RefereeEvent:
+def _event(item: Mapping[str, Any], belief: BeliefState, side: str | None = None) -> RefereeEvent:
+    color = belief.color
     # The API uses structured scoresheet entries and a flattened prose log.
     # Archived benchmark logs instead carry the referee's raw result codes.
     text = str(item.get("message") or item.get("announcement") or "").lower()
@@ -56,15 +65,25 @@ def _event(item: Mapping[str, Any], color: chess.Color, side: str | None = None)
     else:
         ours = None
 
-    count = item.get("next_turn_pawn_tries")
-    count = count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else None
+    count = None
+    has_capture = None
     match = _PAWN_TRIES.search(text)
-    if item.get("kind") == "status" or match or text == "no pawn captures":
+    if belief.ruleset == "wild16":
+        raw_count = item.get("next_turn_pawn_tries")
+        if type(raw_count) is int and raw_count >= 0:
+            count = raw_count
         if match:
             count = int(match[1])
         elif text == "no pawn captures":
             count = 0
-        return RefereeEvent(ours=ours, pawn_tries=count, is_status=True)
+    elif belief.ruleset == "cincinnati":
+        raw_hint = item.get("next_turn_has_pawn_capture")
+        if isinstance(raw_hint, bool):
+            has_capture = raw_hint
+        if text in ("has pawn capture", "has pawn captures", "no pawn captures"):
+            has_capture = text.startswith("has")
+    if item.get("kind") == "status" or match or text in ("no pawn captures", "has pawn capture", "has pawn captures"):
+        return RefereeEvent(ours=ours, pawn_tries=count, has_pawn_capture=has_capture, is_status=True)
 
     square = item.get("capture_square")
     if not square and (match := _CAPTURE.search(text)):
@@ -84,16 +103,24 @@ def _event(item: Mapping[str, Any], color: chess.Color, side: str | None = None)
     if not checks and (special == "CHECK_DOUBLE" or "double check" in text):
         checks = ("CHECK_DOUBLE",)
 
-    illegal = item.get("kind") == "illegal_move" or "illegal move" in text or text == "illegal_move"
+    illegal = (
+        item.get("kind") == "illegal_move"
+        or "illegal move" in text
+        or text in ("illegal_move", "nonsense", "impossible_to_ask")
+    )
     uci = item.get("move_uci") or item.get("uci")
+    uci = uci if ours and isinstance(uci, str) else None
+    if illegal or not item.get("move_done", True):
+        return RefereeEvent(ours=ours, uci=uci)
     return RefereeEvent(
         ours=ours,
-        move_done=bool(item.get("move_done", not illegal)),
-        uci=uci if ours and isinstance(uci, str) else None,
+        move_done=True,
+        uci=uci,
         checks=checks,
         capture_square=square,
-        captured_kind=kind,
+        captured_kind=None if belief.ruleset == "berkeley" else kind,
         pawn_tries=count,
+        has_pawn_capture=has_capture,
     )
 
 
@@ -113,26 +140,28 @@ def _history(belief: BeliefState, *, reverse: bool = False) -> Iterator[tuple[Ma
 
 def referee_events(belief: BeliefState, start: int = 0) -> tuple[RefereeEvent, ...]:
     """One row per visible event. Never combine two projections of the same log."""
-    return tuple(_event(row, belief.color, side) for i, (row, side) in enumerate(_history(belief)) if i >= start)
+    return tuple(_event(row, belief, side) for i, (row, side) in enumerate(_history(belief)) if i >= start)
 
 
 def last_opponent_move(belief: BeliefState) -> RefereeEvent | None:
     """Find this turn's opponent move and pawn hint, across our own private retries."""
-    count = None
+    status = None
     for row, side in _history(belief, reverse=True):
-        event = _event(row, belief.color, side)
+        event = _event(row, belief, side)
         if event.is_status:
-            if event.ours is not False:
-                count = event.pawn_tries
+            if event.ours is not False and event.minimum_pawn_tries is not None and status is None:
+                status = event
         elif event.move_done:
             if event.ours:
                 return None
-            return event if count is None else replace(event, pawn_tries=count)
+            if status is not None:
+                return replace(event, pawn_tries=status.pawn_tries, has_pawn_capture=status.has_pawn_capture)
+            return event
     return None
 
 
 def check_direction(attacker: chess.Square, king: chess.Square) -> str | None:
-    """Wild 16 diagonal names are relative to the quadrant of the checked king."""
+    """Diagonal names are relative to the quadrant of the checked king."""
     df = chess.square_file(attacker) - chess.square_file(king)
     dr = chess.square_rank(attacker) - chess.square_rank(king)
     if not df and not dr:
@@ -160,7 +189,9 @@ def _fit(
     empty: int = 0,
     occupied: chess.Square | None = None,
 ) -> BeliefState:
-    fitted = normalize_occupancy(board, belief.color, rows, totals, empty=empty, occupied=occupied)
+    fitted = normalize_occupancy(
+        board, belief.color, rows, totals, empty=empty, occupied=occupied, unknown_material=belief.ruleset == "berkeley"
+    )
     return replace(belief, opponent_king=fitted.king, opponent_pawns=fitted.pawns, opponent_pieces=fitted.pieces)
 
 
@@ -202,7 +233,7 @@ def advance_opponent(
     Ciancarini & Favini §5.2. Equal move chances per mobile man, directional
     random walks for the king and pawns, ray sweeps and knight jumps for Pc.
     A capture conditions the transition on arrival at the announced square,
-    or possibly just behind it after a double push (Wild 16 en passant).
+    or possibly just behind it after a double push (en passant).
     """
     rows = _rows(belief)
     totals = tuple(map(sum, rows))
@@ -337,7 +368,10 @@ def _initialize_if_missing(belief: BeliefState) -> BeliefState:
     if not belief.material_summary or any(map(sum, _rows(belief))):
         return belief
     fresh = opponent_priors(
-        visible_fen=belief.visible_fen, color=belief.color, material_summary=belief.material_summary
+        visible_fen=belief.visible_fen,
+        color=belief.color,
+        material_summary=belief.material_summary,
+        ruleset=belief.ruleset,
     )
     return replace(belief, opponent_king=fresh.king, opponent_pawns=fresh.pawns, opponent_pieces=fresh.pieces)
 
@@ -352,6 +386,14 @@ def restore_belief_snapshot(belief: BeliefState, snapshot: Mapping[str, Any] | N
             for name, row in zip(("opponent_king", "opponent_pawns", "opponent_pieces"), _rows(belief))
         )
         totals = tuple(map(sum, _rows(belief)))
+        if belief.ruleset == "berkeley":
+            # A fresh API view supplies only the total. Retain the posterior
+            # class proportions learned from earlier capture squares.
+            non_kings = totals[1] + totals[2]
+            old_pawns, old_pieces = sum(rows[1]), sum(rows[2])
+            if 0 < old_pawns + old_pieces <= 15 + 1e-8 and old_pawns <= 8 + 1e-8:
+                pawns = min(8.0, non_kings * old_pawns / (old_pawns + old_pieces))
+                totals = totals[0], pawns, max(0.0, non_kings - pawns)
         belief = _fit(belief, board, rows, totals)
         belief = replace(belief, observed_referee_log_size=_bounded_log_size(snapshot.get("observed_referee_log_size")))
     return apply_referee_log_evidence(belief)
@@ -361,12 +403,14 @@ def _possible_en_passant(belief: BeliefState, event: RefereeEvent) -> chess.Squa
     """The public victim may just have jumped two squares past a hidden pawn."""
     square = event.capture_square
     rank = 3 if belief.color else 4
-    if event.captured_kind != "PAWN" or square is None or chess.square_rank(square) != rank:
+    if square is None or chess.square_rank(square) != rank:
+        return None
+    if event.captured_kind != "PAWN" and belief.ruleset != "berkeley":
         return None
     step = 8 if belief.color else -8
     double_push = chess.Move(square - 2 * step, square).uci()
     for row, side in _history(belief, reverse=True):
-        previous = _event(row, belief.color, side)
+        previous = _event(row, belief, side)
         if previous.ours and previous.move_done:
             if previous.uci == double_push:
                 return square - step
@@ -398,7 +442,7 @@ def apply_referee_log_evidence(belief: BeliefState) -> BeliefState:
         if event.is_status:
             if event.ours is not False:
                 belief = _pawn_hint(
-                    belief, board, event.pawn_tries, ours=True, occupied=capture_square, in_check=in_check
+                    belief, board, event.minimum_pawn_tries, ours=True, occupied=capture_square, in_check=in_check
                 )
         elif event.ours is False and event.move_done:
             ep_square = _possible_en_passant(belief, event)
@@ -407,7 +451,9 @@ def apply_referee_log_evidence(belief: BeliefState) -> BeliefState:
             in_check = bool(event.checks)
             if in_check:
                 belief = _incoming_check(belief, board, event.checks, capture_square)
-            belief = _pawn_hint(belief, board, event.pawn_tries, ours=True, occupied=capture_square, in_check=in_check)
+            belief = _pawn_hint(
+                belief, board, event.minimum_pawn_tries, ours=True, occupied=capture_square, in_check=in_check
+            )
         elif not event.move_done and event.ours and event.uci:
             belief = condition_attempt(belief, board, event.uci, event)
         elif event.capture_square is not None:
@@ -427,7 +473,7 @@ def apply_move_result_evidence(belief: BeliefState, *, uci: str, result: Mapping
     board = _board(belief.visible_fen)
     if board is not None:
         belief = _initialize_if_missing(belief)
-        event = _event(result, belief.color)
+        event = _event(result, belief)
         belief = condition_attempt(belief, board, uci, event)
     return replace(belief, observed_referee_log_size=max(len(belief.referee_log), belief.observed_referee_log_size) + 1)
 
@@ -452,6 +498,25 @@ def condition_attempt(belief: BeliefState, board: chess.Board, uci: str, event: 
         if piece.piece_type == chess.PAWN:
             if chess.square_file(move.from_square) != chess.square_file(target):
                 # A legal target can also fail through a pin or unresolved check.
+                if belief.ruleset in ("berkeley", "cincinnati"):
+                    last = last_opponent_move(belief)
+                    king = board.king(belief.color)
+                    if (
+                        last
+                        and not last.checks
+                        and king is not None
+                        and (
+                            not chess.ray(king, move.from_square)
+                            or chess.between(king, move.from_square) & board.occupied
+                        )
+                    ):
+                        # With no pin or check, this diagonal is empty. A
+                        # Cincinnati "yes" still holds for the remaining tries.
+                        empty = chess.BB_SQUARES[target]
+                        updated = _fit(belief, board, rows, totals, empty=empty)
+                        if last.has_pawn_capture:
+                            return _pawn_hint(updated, board, 1, ours=True, empty=empty)
+                        return updated
                 for row in rows:
                     row[target] *= 0.08
             else:
@@ -469,15 +534,31 @@ def condition_attempt(belief: BeliefState, board: chess.Board, uci: str, event: 
     if event.capture_square is not None:
         square = event.capture_square
         empty |= chess.BB_SQUARES[square]
-        pawn = event.captured_kind == "PAWN" or (not event.captured_kind and rows[1][square] >= rows[2][square])
-        group = 1 if pawn else 2
-        totals[group] = max(0.0, totals[group] - 1.0)
+        if belief.ruleset == "berkeley":
+            # The victim's identity stays hidden. Condition on the reported
+            # square, including en passant where it differs from the landing.
+            mass = rows[1][square] + rows[2][square]
+            if square != target:
+                pawn_share = 1.0
+            elif chess.BB_SQUARES[square] & chess.BB_BACKRANKS:
+                pawn_share = 0.0
+            elif mass:
+                pawn_share = rows[1][square] / mass
+            else:
+                pawn_share = totals[1] / max(1.0, totals[1] + totals[2])
+            pawn_share = min(totals[1], max(1.0 - totals[2], pawn_share))
+            totals[1] -= pawn_share
+            totals[2] = max(0.0, totals[2] - (1.0 - pawn_share))
+        else:
+            pawn = event.captured_kind == "PAWN" or (not event.captured_kind and rows[1][square] >= rows[2][square])
+            group = 1 if pawn else 2
+            totals[group] = max(0.0, totals[group] - 1.0)
     projected = board.copy(stack=False)
     projected.turn = belief.color
     projected.push(move)
     _outgoing_check(projected, belief.color, rows[0], event.checks, empty)
     updated = _fit(belief, projected, rows, totals, empty=empty)
-    return _pawn_hint(updated, projected, event.pawn_tries, ours=False, empty=empty)
+    return _pawn_hint(updated, projected, event.minimum_pawn_tries, ours=False, empty=empty)
 
 
 def _outgoing_check(board, color, king, checks, empty):
@@ -514,6 +595,11 @@ def _incoming_check(
         return belief
     rows = [list(row) for row in _rows(belief)]
     totals = tuple(map(sum, rows))
+    if belief.ruleset == "berkeley" and any(code in ("CHECK_RANK", "CHECK_FILE", "CHECK_KNIGHT") for code in checks):
+        # A line or knight check proves at least one non-pawn is still alive.
+        non_kings = totals[1] + totals[2]
+        if non_kings >= 1 - 1e-8 and totals[2] < 1:
+            totals = totals[0], max(0.0, non_kings - 1), 1.0
     for code in checks:
         targets = [
             sq
@@ -556,14 +642,34 @@ def _pawn_hint(
             and (not chess.ray(king, sq) or chess.between(king, sq) & board.occupied)
         ):
             unpinned |= diagonals
+    if not ours and belief.ruleset == "cincinnati" and board.ep_square is not None:
+        targets |= chess.BB_PAWN_ATTACKS[belief.color][board.ep_square]
     targets &= ~(board.occupied | empty)
     if not targets:
         return belief
     rows = [list(row) for row in _rows(belief)]
     totals = tuple(map(sum, rows))
+    affected = rows[1:] if ours else rows[1:2]
     if not count:
         empty |= unpinned & ~(chess.BB_SQUARES[occupied] if occupied is not None else 0)
-    for row in rows[1:] if ours else rows[1:2]:
+    elif belief.ruleset == "cincinnati":
+        # Condition on at least one target, counting a shared square once.
+        # Independence is approximate. Preserve zeros when the prior has
+        # support (e.g. an officer cannot have reached rank three on move one).
+        squares = tuple(chess.scan_forward(targets))
+        chance = 1 - math.prod(max(0.0, 1 - sum(row[sq] for row in affected)) for sq in squares)
+        if chance > 1e-12:
+            for row in affected:
+                mass = sum(row)
+                before = sum(row[sq] for sq in squares)
+                if not 0 < before < mass:
+                    continue
+                after = min(mass, before / chance)
+                outside = (mass - after) / (mass - before)
+                for sq in chess.SQUARES:
+                    row[sq] *= after / before if targets & chess.BB_SQUARES[sq] else outside
+            return _fit(belief, board, rows, totals, occupied=occupied, empty=empty)
+    for row in affected:
         for sq in chess.scan_forward(targets):
             if sq == occupied:
                 continue

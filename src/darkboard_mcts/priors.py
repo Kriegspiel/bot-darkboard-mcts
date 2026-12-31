@@ -54,20 +54,25 @@ class AggregatePriors:
 
 
 def opponent_priors(
-    *, visible_fen: str, color: chess.Color, material_summary: dict[str, Any], opening: bool = False
+    *,
+    visible_fen: str,
+    color: chess.Color,
+    material_summary: dict[str, Any],
+    opening: bool = False,
+    ruleset: str = "wild16",
 ) -> OpponentPriors:
     """Build coarse 8x8 probability/count matrices from public state.
 
     The matrices are expected counts, not single-piece probability distributions:
-    king sums to 1, pawns sum to the public number of remaining opponent pawns,
-    and pieces sum to the remaining non-pawn opponent pieces.
+    king sums to 1. Berkeley hides the pawn count, so the other two matrices
+    carry expected shares of the remaining non-king material.
     """
 
     board = _visible_board(visible_fen)
     occupied = set(board.piece_map()) if board is not None else set()
     opponent = not color
     opponent_name = "white" if opponent == chess.WHITE else "black"
-    remaining, pawns = _opponent_material_counts(opponent=opponent, material_summary=material_summary)
+    remaining, pawns = _opponent_material_counts(opponent=opponent, material_summary=material_summary, ruleset=ruleset)
     pieces = max(0, remaining - pawns - 1)
 
     if opening and board is not None and remaining == 16 and pawns == 8:
@@ -90,7 +95,7 @@ def opponent_priors(
     king_weights = _king_weights(opponent=opponent, occupied=occupied)
     pawn_weights = _pawn_weights(opponent=opponent, occupied=occupied)
     piece_weights = _piece_weights(opponent=opponent, occupied=occupied)
-    learned = load_aggregate_priors()
+    learned = load_aggregate_priors() if ruleset == "wild16" else None
     if learned is not None:
         side_priors = learned.opening.get(opponent_name)
         if side_priors is not None:
@@ -129,6 +134,7 @@ def normalize_occupancy(
     *,
     empty: int = 0,
     occupied: chess.Square | None = None,
+    unknown_material: bool = False,
 ) -> OpponentPriors:
     """Fit marginal counts to legal squares, reserving at most one man per square.
 
@@ -152,6 +158,12 @@ def normalize_occupancy(
         ]
         mass = sum(weights)
         if mass:
+            if unknown_material:
+                # The Berkeley split is an estimate. The probability that a
+                # class made this capture is a lower bound on its total mass.
+                non_kings = totals[1] + totals[2]
+                pawns = max(weights[1] / mass, min(totals[1], non_kings - weights[2] / mass))
+                totals = totals[0], min(non_kings, pawns), max(0.0, non_kings - pawns)
             reserved = [min(total, weight / mass) for weight, total in zip(weights, totals, strict=True)]
             capacity[occupied] = 0.0
 
@@ -310,13 +322,18 @@ def _visible_board(fen: str) -> chess.Board | None:
         return None
 
 
-def _opponent_material_counts(*, opponent: chess.Color, material_summary: dict[str, Any]) -> tuple[int, int]:
+def _opponent_material_counts(
+    *, opponent: chess.Color, material_summary: dict[str, Any], ruleset: str
+) -> tuple[int, float]:
     side_name = "white" if opponent == chess.WHITE else "black"
     side = material_summary.get(side_name) if isinstance(material_summary, dict) else None
     if not isinstance(side, dict):
         return 16, 8
 
     remaining = _bounded_int(side.get("pieces_remaining"), default=16, minimum=0, maximum=16)
+    if ruleset == "berkeley":
+        # Cold start with no typed captures. Eight of the initial 15 non-kings are pawns.
+        return remaining, max(0, remaining - 1) * 8 / 15
     pawns_captured = side.get("pawns_captured")
     if pawns_captured is None:
         pawns = min(8, remaining)

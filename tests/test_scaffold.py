@@ -59,6 +59,6 @@ def test_belief_state_accepts_ruleset_context_when_state_omits_ruleset() -> None
     assert belief.legal_actions == ("g8f6",)
 
 
-def test_scaffold_rejects_non_wild16_rulesets() -> None:
-    with pytest.raises(ValueError, match="only 'wild16'"):
-        BeliefState(color=chess.WHITE, visible_fen="", legal_actions=(), ruleset="berkeley")
+def test_scaffold_rejects_unsupported_rulesets() -> None:
+    with pytest.raises(ValueError, match="unsupported ruleset"):
+        BeliefState(color=chess.WHITE, visible_fen="", legal_actions=(), ruleset="berkeley_any")
