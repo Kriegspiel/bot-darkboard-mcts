@@ -1,9 +1,9 @@
 # How the published Darkboard algorithms map to this bot
 
-This is an independent reconstruction for Wild 16. The publications describe
-successive players and competing experiments. Version 1.4.0 combines the
-later Approach C search with positional features from the first player and
-the subsequent priority planner. The original Java program, private ICC
+This is an independent reconstruction for Wild 16, Cincinnati and Berkeley.
+The publications describe successive players and competing experiments.
+Version 1.4.0 combined Approach C with positional features from the first
+player and the subsequent priority planner. The original Java program, private ICC
 training games, exact opening book and complete tuning parameters were
 unavailable.
 
@@ -75,6 +75,28 @@ rates and the specialized lone-king search are unchanged.
 - The decision adjustment enters each root outcome once, including the
   retry branch. The static fallback uses it as well. It is reconstructed
   from the viewer's scoresheet, so a restart needs no new snapshot fields.
+
+## Berkeley queen exchanges in 1.6.1
+
+The 2010 paper (§§5.1–5.2) explains how separate occupancy maps can
+underestimate protection and uses a high retaliation rate for the first
+capture in an exchange. A local extension applies that caution when an
+unsupported queen takes back on the last announced square in Berkeley.
+As in the Cincinnati safeguard, skip check evasions and endings with three
+or fewer estimated enemy non-kings. Count support after vacating the source.
+
+Let `p` be the pawn share conditional on capturing and `c` the usual
+control-based chance of losing the queen. With a possible attacker, use
+`c + p × max(0, 0.99 − c)`. This local heuristic blends the 2009
+first-retaliation rate with the 2010 continuation estimate.
+With no modeled attacker the risk remains zero.
+
+The [search](../src/darkboard_mcts/mcts.py) assigns this probability to
+one reply on the combined capture branch. The other replies share the
+remaining probability. No continuation learns the hidden victim class.
+The static fallback charges the extra expected loss once, weighted by the
+chance of a legal capture. [Tests](../tests/test_variant_beliefs.py) check
+the arithmetic, the choice of move and the boundaries of the adjustment.
 
 ## Assumptions and limits
 

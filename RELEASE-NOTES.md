@@ -1,5 +1,13 @@
 # Release Notes
 
+## 1.6.1 — Berkeley queen exchanges
+
+- Account for a possible immediate reply to an unsupported queen recapture.
+  Use the estimated pawn share of the announced target in both the search
+  and the static fallback. Berkeley still produces one untyped capture.
+- Preserve check evasions, sparse endings and the Cincinnati and Wild 16
+  exchange models. Checkpoints, settings and dependencies are unchanged.
+
 ## 1.6.0 — Cincinnati and Berkeley
 
 - Register and synchronize the three supported rulesets, select compatible

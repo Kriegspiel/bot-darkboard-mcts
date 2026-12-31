@@ -19,6 +19,9 @@ PIECE_VALUES = {
     chess.KING: 0.0,
 }
 GENERIC_OPPONENT_PIECE_VALUE = 360.0
+# Ciancarini & Favini, IJCAI 2009 §4. Only used with a possible attacker.
+FIRST_RECAPTURE = 0.99
+MIN_CONTROL = 1e-12
 WEIGHT_ENV_PREFIX = "DARKBOARD_MODEL_"
 
 

@@ -260,3 +260,103 @@ def test_cincinnati_unsupported_queen_recapture_discloses_a_costly_target():
         return evaluate_action(view, board=chess.Board(view.visible_fen), uci="d1d4").decision_adjustment
 
     assert adjustment(belief) < adjustment(replace(belief, visible_fen="8/8/8/8/8/2P5/8/3Q3K w - - 0 1"))
+
+
+def _queen_exchange(pawn_share, *, pressure=0.2):
+    # The unknown man on d4 just captured. Only a pawn on e5 can retaliate.
+    return replace(
+        _view(
+            "berkeley",
+            men=6,
+            your_fen="8/8/8/8/7K/8/1P1Q4/8 w - - 0 1",
+            allowed_moves=["d2d4"],
+            referee_log=[{"actor": "opponent", "capture_square": "d4"}],
+        ),
+        opponent_king=_mass((chess.A8, 1)),
+        opponent_pawns=_mass(
+            (chess.D4, pawn_share),
+            (chess.E5, pressure),
+            (chess.F7, 1 - pressure),
+            (chess.A7, 1),
+            (chess.B7, 1),
+            (chess.C7, 1),
+        ),
+        opponent_pieces=_mass((chess.D4, 1 - pawn_share)),
+    )
+
+
+def _queen_leaf(view):
+    return search(view, config=MCTSConfig(max_iterations=1)).root.children["d2d4"]
+
+
+def test_berkeley_queen_recapture_prices_one_untyped_exchange():
+    action = _queen_leaf(_queen_exchange(0.6))
+    assert set(action.own_outcomes) == {"capture"}
+    capture = action.own_outcomes["capture"]
+    rate = 0.6 * 0.99 + 0.4 * 0.2
+    assert capture.opponent_outcomes["capture_d4"].probability == pytest.approx(rate)
+    assert capture.opponent_outcomes["quiet"].probability == pytest.approx(1 - rate)
+    assert action.value == pytest.approx(capture.value - 900 * rate)
+    # Fallback pays only the increase over its existing safety term.
+    baseline = _queen_leaf(_queen_exchange(0)).prior_score
+    assert action.prior_score.safety_penalty - baseline.safety_penalty == pytest.approx(900 * (rate - 0.2))
+
+
+def test_berkeley_risk_is_conditional_on_an_accepted_capture():
+    # Half the mass lies off d4 and a pawn may block the path on d3.
+    view = replace(
+        _queen_exchange(0.6),
+        opponent_pawns=_mass(
+            (chess.D4, 0.3),
+            (chess.D3, 0.5),
+            (chess.E5, 0.2),
+            (chess.F7, 0.8),
+            (chess.A7, 1),
+            (chess.B7, 1),
+            (chess.C7, 1),
+        ),
+        opponent_pieces=_mass((chess.D4, 0.2)),
+    )
+    action = _queen_leaf(view)
+    rejected, quiet, capture = (action.own_outcomes[key] for key in ("illegal", "quiet", "capture"))
+    assert (rejected.probability, quiet.probability, capture.probability) == pytest.approx((0.5, 0.25, 0.25))
+    assert set(rejected.opponent_outcomes) == {"retry"}
+    assert quiet.opponent_outcomes["capture_d4"].probability == pytest.approx(0.1)
+    assert capture.opponent_outcomes["capture_d4"].probability == pytest.approx(0.6 * 0.99 + 0.4 * 0.2)
+    baseline = _queen_leaf(replace(view, ruleset="wild16")).prior_score
+    delta = action.prior_score.safety_penalty - baseline.safety_penalty
+    assert delta == pytest.approx(0.25 * 900 * 0.6 * (0.99 - 0.2))
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_berkeley_queen_avoids_a_pawn_trade_but_can_take_a_piece(enabled):
+    config = MCTSConfig(enabled=enabled, max_iterations=64)
+    for share, preferred in [(1, "b2b4"), (0, "d2d4")]:
+        view = replace(_queen_exchange(share), legal_actions=("d2d4", "b2b4", "d2d3"))
+        result = search(view, config=config)
+        assert result.used_fallback != enabled
+        assert result.actions[0] == preferred
+        assert set(result.actions) == set(view.legal_actions)
+
+
+def test_berkeley_queen_risk_respects_support_checks_and_sparse_material():
+    view = _queen_exchange(0.6)
+    # The queen vacates d2, uncovering the rook's protection on d4.
+    protected = replace(view, visible_fen="8/8/8/8/7K/8/1P1Q4/3R4 w - - 0 1")
+    checked = replace(view, referee_log=({**view.referee_log[0], "checks": ["CHECK_RANK"]},))
+    sparse = replace(view, opponent_pawns=_mass((chess.D4, 0.6), (chess.E5, 0.2), (chess.F7, 0.8)))
+    for position in (protected, checked, sparse):
+        replies = _queen_leaf(position).own_outcomes["capture"].opponent_outcomes
+        assert replies["capture_d4"].probability == pytest.approx(0.2)
+    safe = _queen_leaf(_queen_exchange(1, pressure=0))
+    assert set(safe.own_outcomes["capture"].opponent_outcomes) == {"quiet"}
+    certain = _queen_leaf(_queen_exchange(1, pressure=1))
+    assert certain.own_outcomes["capture"].opponent_outcomes["capture_d4"].probability == 1
+
+
+@pytest.mark.parametrize("ruleset", ["wild16", "cincinnati"])
+def test_typed_queen_recaptures_use_control_for_both_reply_distributions(ruleset):
+    action = _queen_leaf(replace(_queen_exchange(0.6), ruleset=ruleset))
+    assert set(action.own_outcomes) == {"capture", "pawn_capture"}
+    for outcome in action.own_outcomes.values():
+        assert outcome.opponent_outcomes["capture_d4"].probability == pytest.approx(0.2)

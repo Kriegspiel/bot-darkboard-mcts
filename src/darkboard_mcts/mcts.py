@@ -16,7 +16,9 @@ from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evidence import RefereeEvent, advance_opponent, condition_attempt, last_opponent_move
 from darkboard_mcts.king_endgame import rank_king_endgame
 from darkboard_mcts.outcome_model import (
+    FIRST_RECAPTURE,
     GENERIC_OPPONENT_PIECE_VALUE,
+    MIN_CONTROL,
     PIECE_VALUES,
     OutcomeModelWeights,
     check_sources,
@@ -36,7 +38,6 @@ T = TypeVar("T")
 
 # IJCAI 2009, §4 and Favini §5.7. For subsequent recaptures use
 # expected control as in the revised AI 2010 model, §5.2.
-FIRST_RECAPTURE = 0.99
 CHECK_RESPONSE = 0.30
 ORDINARY_CAPTURE = 0.10
 CONTINUATION_DISCOUNT = 0.6
@@ -235,7 +236,7 @@ def _expand(node: RootNode, action: ActionNode) -> None:
         if after.attackers_mask(belief.color, square):
             # A king can never take a protected piece.
             control -= sum(conditioned.opponent_king[s] for s in chess.scan_forward(chess.BB_KING_ATTACKS[square]))
-        if control > 1e-12:
+        if control > MIN_CONTROL:
             risks[square] = (
                 control,
                 PIECE_VALUES[after.piece_type_at(square)],
@@ -247,7 +248,11 @@ def _expand(node: RootNode, action: ActionNode) -> None:
         priority = {}
         if "capture" in own.name and move.to_square in risks:
             pressure = risks[move.to_square][0]
-            priority[move.to_square] = min(1.0, pressure) if move.to_square == node.last_capture else FIRST_RECAPTURE
+            priority[move.to_square] = (
+                min(1.0, pressure + action.prior_score.extra_retaliation_probability)
+                if move.to_square == node.last_capture
+                else FIRST_RECAPTURE
+            )
         elif "check" in own.name:
             total_checks = sum(checkers.values())
             priority = {sq: CHECK_RESPONSE * mass / total_checks for sq, mass in checkers.items() if sq in risks}
