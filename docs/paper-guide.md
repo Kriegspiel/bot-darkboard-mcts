@@ -130,6 +130,38 @@ rook or queen pawn-exposure cost. The fallback keeps its existing score.
 a path proved clear by acceptance, recapture value, and the unchanged
 check, capture, Cincinnati and Berkeley response rules.
 
+## Cincinnati pawn-capture priorities in 1.6.3
+
+In [Ciancarini and Gasparro (2012), §4 and Figure 2](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf),
+a referee message can identify a short-term priority before the planner
+filters candidates for long-term goals. A Cincinnati “yes” guarantees
+at least one legal pawn capture but reveals neither the target nor the
+number of routes. The previous 25-centipawn window could discard every
+such route before the planner considered it.
+
+The [planner](../src/darkboard_mcts/planning.py) still handles evasions
+first and respects an existing likely capture, recapture or check.
+When the answer is positive, it can now promote a pawn try from outside
+the formation shortlist. It considers only scored API attempts and skips
+rejected routes, including sibling promotion choices. When comparing
+against a straight promotion, only a capturing promotion with a better
+tactical estimate can displace it.
+
+The ranking formula is a local adaptation. It uses the capture and check
+rewards already weighted by acceptance and subtracts the expected refusal
+cost. Add the probability of acceptance times the material gained by
+promotion, then subtract the expected loss of the moved man. The latter
+uses the same acceptance probability, the value after promotion and
+the estimated enemy control capped at one, following the occupancy maps
+in [Ciancarini and Favini (2010), §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+This is a short-term estimate. It may spend extra retries on uncertain
+targets. The planner changes only the order of attempts and adds nothing
+to the Approach C values. Checkpoints and the static fallback are unchanged.
+
+[Tests](../tests/test_planning.py) cover both colors, risk and retry
+costs, promotion choices, checks, competing tactical goals and variants
+without a Cincinnati signal.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

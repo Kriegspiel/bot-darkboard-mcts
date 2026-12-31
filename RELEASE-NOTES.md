@@ -1,5 +1,16 @@
 # Release Notes
 
+## 1.6.3 — Cincinnati pawn-capture priorities
+
+- When the referee confirms a pawn capture is possible, consider profitable
+  tries even outside the planner's usual shortlist. A capture can now
+  improve on a straight promotion while still promoting.
+- Weigh the expected gain against refusal cost and the risk of losing the
+  moved piece. Preserve check evasions and skip already rejected routes.
+  See the [model and assumptions](docs/paper-guide.md#cincinnati-pawn-capture-priorities-in-163).
+- No changes to the Wild 16 or Berkeley rules, settings, dependencies or
+  saved games.
+
 ## 1.6.2 — Wild 16 pawn replies
 
 - Consider whether a quiet move gives the opponent a pawn try against the

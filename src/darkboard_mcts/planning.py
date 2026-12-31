@@ -8,9 +8,9 @@ import chess
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ActionScore
-from darkboard_mcts.evidence import check_direction
-from darkboard_mcts.evidence import last_opponent_move
-from darkboard_mcts.outcome_model import project_move
+from darkboard_mcts.evidence import RefereeEvent, check_direction, last_opponent_move, referee_events
+from darkboard_mcts.outcome_model import PIECE_VALUES, project_move
+from darkboard_mcts.strategy import turn_memory
 
 
 # Gasparro appendices B–C use three candidates. The cutoff is unpublished.
@@ -62,8 +62,9 @@ def apply_priority_plan(
         for uci in actions
         if uci in scores and scores[uci].legal_probability > 0 and scores[uci].score >= best - _MARGIN_CP
     ]
-    if not candidates or candidates[0] != actions[0]:
-        return actions
+    if candidates and candidates[0] != actions[0]:
+        candidates = []
+    priority = None
     for uci in candidates:
         move = moves[uci]
         pawn = board.piece_type_at(move.from_square) == chess.PAWN
@@ -76,9 +77,18 @@ def apply_priority_plan(
         )
         pawn_try = event and event.minimum_pawn_tries and pawn and diagonal
         if move.promotion or recapture or pawn_try:
-            if deadline is not None and time.monotonic() >= deadline:
-                return actions
-            return _first(actions, uci)
+            priority = uci
+            break
+
+    if event and event.has_pawn_capture:
+        # A short-term goal can lie outside the formation shortlist (ICEC 2012, §4).
+        priority = _pawn_priority(belief, board, event, moves, scores, priority or actions[0]) or priority
+    if priority:
+        if deadline is not None and time.monotonic() >= deadline:
+            return actions
+        return _first(actions, priority)
+    if not candidates:
+        return actions
 
     top = scores[actions[0]]
     if (
@@ -123,6 +133,53 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _pawn_priority(
+    belief: BeliefState,
+    board: chess.Board,
+    event: RefereeEvent,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+    first: str,
+) -> str | None:
+    """Try a profitable Cincinnati capture before planning a quiet move."""
+    top = scores[first]
+    lead = moves[first]
+    if top.legal_probability > 0 and (
+        top.capture_probability >= 0.5
+        or (lead.to_square == event.capture_square and top.capture_probability > 0)
+        or (top.check_probability >= 0.5 and not lead.promotion)
+    ):
+        return first
+
+    def gain(move: chess.Move, score: ActionScore) -> float:
+        # Capture and check scores already include acceptance. The promoted
+        # piece is also the man that can be lost on the immediate reply.
+        value = PIECE_VALUES[move.promotion or chess.PAWN]
+        promotion = value - PIECE_VALUES[chess.PAWN]
+        exposure = score.exposed_piece_capture_probability * value
+        tactical = max(0.0, score.capture_value) + score.check_pressure - score.legality_penalty
+        return tactical + score.legal_probability * (promotion - exposure)
+
+    failed = turn_memory(belief, board, referee_events(belief), event).failed
+    # Preserve a straight promotion unless a capturing promotion looks better.
+    best = max(0.0, gain(lead, top)) if lead.promotion else 0.0
+    choice = None
+    for uci, move in moves.items():
+        if (
+            uci not in scores
+            or scores[uci].legal_probability <= 0
+            or uci[:4] in failed
+            or board.piece_type_at(move.from_square) != chess.PAWN
+            or chess.square_file(move.from_square) == chess.square_file(move.to_square)
+            or (lead.promotion and not move.promotion)
+        ):
+            continue
+        estimate = gain(move, scores[uci])
+        if estimate > best:
+            best, choice = estimate, uci
+    return choice
 
 
 def _first(actions: tuple[str, ...], uci: str) -> tuple[str, ...]:
