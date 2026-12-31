@@ -80,7 +80,7 @@ def apply_priority_plan(
             priority = uci
             break
 
-    if event and event.has_pawn_capture:
+    if event and event.minimum_pawn_tries:
         # A short-term goal can lie outside the formation shortlist (ICEC 2012, §4).
         priority = _pawn_priority(belief, board, event, moves, scores, priority or actions[0]) or priority
     elif belief.ruleset == "berkeley":
@@ -181,7 +181,7 @@ def _pawn_priority(
     scores: dict[str, ActionScore],
     first: str,
 ) -> str | None:
-    """Try a profitable Cincinnati capture before planning a quiet move."""
+    """Consider an announced pawn capture before planning a quiet move."""
     top = scores[first]
     lead = moves[first]
     if top.legal_probability > 0 and (
@@ -200,15 +200,25 @@ def _pawn_priority(
         tactical = max(0.0, score.capture_value) + score.check_pressure - score.legality_penalty
         return tactical + score.legal_probability * (promotion - exposure)
 
-    failed = turn_memory(belief, board, referee_events(belief), event).failed
-    # Preserve a straight promotion unless a capturing promotion looks better.
-    best = max(0.0, gain(lead, top)) if lead.promotion else 0.0
+    memory = turn_memory(belief, board, referee_events(belief), event)
+    if lead.promotion:
+        # Preserve a straight promotion unless a capturing promotion looks better.
+        best = max(0.0, gain(lead, top))
+    elif event.pawn_tries:
+        # Wild 16 refusals are private. A successful diagonal takes at
+        # least a pawn before any reply. Use refusal cost to order routes
+        # without vetoing all of them when each looks unlikely on its own.
+        best = float("-inf")
+    else:
+        best = 0.0
     choice = None
     for uci, move in moves.items():
         if (
             uci not in scores
             or scores[uci].legal_probability <= 0
-            or uci[:4] in failed
+            or uci[:4] in memory.failed
+            or uci[:4] in memory.excluded_pawns
+            or (event.pawn_tries and scores[uci].capture_probability <= 0)
             or board.piece_type_at(move.from_square) != chess.PAWN
             or chess.square_file(move.from_square) == chess.square_file(move.to_square)
             or (lead.promotion and not move.promotion)

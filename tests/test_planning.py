@@ -72,6 +72,72 @@ def test_pawn_try_is_a_diagonal_attempt_even_without_visible_targets():
     assert _plan(belief, scores) == belief.legal_actions
 
 
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_count_reaches_beyond_the_shortlist_on_either_side(color):
+    board = chess.Board("8/8/8/4P3/8/8/1P6/R5K1 w - - 0 1")
+    actions = ("a1a3", "e5d6", "e5f6", "b2c3")
+    if not color:
+        board = board.mirror()
+        actions = ("a8a6", "e4d3", "e4f3", "b7c6")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    pieces = {chess.D6: 0.25, chess.B8: 0.75}
+    pawns = {chess.F6: 0.375, chess.C3: 0.375, chess.D7: 0.25}
+    view = BeliefState(
+        color, board.fen(), actions, ply=31,
+        referee_log=({"actor": "opponent", "next_turn_pawn_tries": 1},),
+        opponent_king=tuple(float(sq == chess.H8) for sq in squares),
+        opponent_pieces=tuple(pieces.get(sq, 0.0) for sq in squares),
+        opponent_pawns=tuple(pawns.get(sq, 0.0) for sq in squares),
+    )
+    result = search(view, config=MCTSConfig(max_iterations=32))
+    quiet, capture = (result.root.children[uci] for uci in actions[:2])
+    assert quiet.visits > capture.visits and quiet.value > capture.value + 25
+    assert result.actions[0] == actions[1]
+    assert set(result.actions) == set(actions)
+
+
+def test_wild16_private_probes_keep_the_hint_when_every_route_has_a_refusal_cost():
+    view = _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "e5d6", "e5f6", next_turn_pawn_tries=1)
+    scores = _scores(view)
+    # Both tries have negative estimates. The existing 90 cp refusal cost
+    # favors the second route even though its expected capture is smaller.
+    scores["a1a3"] = ActionScore("a1a3", 500)
+    scores["e5d6"] = ActionScore(
+        "e5d6", 10, capture_probability=1, capture_value=36, legal_probability=0.1, legality_penalty=81,
+    )
+    scores["e5f6"] = ActionScore(
+        "e5f6", 0, capture_probability=1, capture_value=30, legal_probability=0.3, legality_penalty=63,
+    )
+    assert _plan(view, scores) == ("e5f6", "a1a3", "e5d6")
+    retry = after_attempt(view, "e5f6", {"move_done": False})
+    assert _plan(retry, scores) == ("e5d6", "a1a3")
+    zero = replace(view, referee_log=({"actor": "opponent", "next_turn_pawn_tries": 0},))
+    assert _plan(zero, scores) == view.legal_actions
+    public = replace(
+        view, ruleset="cincinnati", referee_log=({"actor": "opponent", "next_turn_has_pawn_capture": True},),
+    )
+    assert _plan(public, scores) == view.legal_actions
+
+
+def test_wild16_skips_routes_ruled_out_by_the_count_or_a_refused_promotion():
+    view = _position(
+        "8/1P6/8/8/8/8/2P1P3/R6K", "a1a3", "c2d3", "e2d3", "b7a8q", "b7a8n", "e2f3", next_turn_pawn_tries=1
+    )
+    scores = {uci: ActionScore(uci, 0, capture_value=300, capture_probability=1) for uci in view.legal_actions}
+    scores["a1a3"] = ActionScore("a1a3", 500)
+    scores["e2f3"] = ActionScore("e2f3", -200, capture_value=100, capture_probability=1)
+    # Two unpinned pawns could capture on d3. The single try cannot be there.
+    assert _plan(view, scores)[0] == "b7a8q"
+    retry = after_attempt(view, "b7a8q", {"move_done": False})
+    assert _plan(retry, scores)[0] == "e2f3"
+    two = replace(view, referee_log=({"actor": "opponent", "next_turn_pawn_tries": 2},))
+    assert _plan(after_attempt(two, "b7a8q", {"move_done": False}), scores)[0] == "c2d3"
+    scores["e2f3"] = replace(scores["e2f3"], legal_probability=0)
+    assert _plan(retry, scores) == retry.legal_actions
+    del scores["e2f3"]
+    assert _plan(retry, scores) == retry.legal_actions
+
+
 def test_cincinnati_hint_can_reach_beyond_the_shortlist_without_retrying_a_bad_exchange():
     view = replace(
         _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "e5d6", "e5f6", next_turn_has_pawn_capture=True),
@@ -138,11 +204,11 @@ def test_promotion_priority_compares_reply_cost_and_respects_a_refused_route():
     assert _plan(retry, scores) == ("f7f8q", "f7e8r")
 
 
-def test_cincinnati_hint_preserves_check_evasions_and_other_tactical_priorities():
-    view = replace(
-        _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "g1f1", "e5d6", next_turn_has_pawn_capture=True),
-        ruleset="cincinnati",
-    )
+@pytest.mark.parametrize(
+    ("ruleset", "hint"), [("cincinnati", {"next_turn_has_pawn_capture": True}), ("wild16", {"next_turn_pawn_tries": 1})]
+)
+def test_pawn_hint_preserves_check_evasions_and_other_tactical_priorities(ruleset, hint):
+    view = replace(_position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "g1f1", "e5d6", **hint), ruleset=ruleset)
     scores = _scores(view)
     scores["e5d6"] = ActionScore("e5d6", -200, capture_value=250, capture_probability=1.0)
     assert _plan(view, scores)[0] == "e5d6"
