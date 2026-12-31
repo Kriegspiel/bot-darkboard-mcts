@@ -9,7 +9,7 @@ import chess
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ActionScore
 from darkboard_mcts.evidence import RefereeEvent, check_direction, last_opponent_move, referee_events
-from darkboard_mcts.outcome_model import PIECE_VALUES, project_move
+from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, project_move
 from darkboard_mcts.strategy import turn_memory
 
 
@@ -83,6 +83,8 @@ def apply_priority_plan(
     if event and event.has_pawn_capture:
         # A short-term goal can lie outside the formation shortlist (ICEC 2012, §4).
         priority = _pawn_priority(belief, board, event, moves, scores, priority or actions[0]) or priority
+    elif belief.ruleset == "berkeley":
+        priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
     if priority:
         if deadline is not None and time.monotonic() >= deadline:
             return actions
@@ -133,6 +135,42 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _promotion_probe(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+    first: str,
+) -> str | None:
+    """Try the least exposed diagonal before a straight queen promotion."""
+    lead = moves[first]
+    if lead.promotion != chess.QUEEN or chess.square_file(lead.from_square) != chess.square_file(lead.to_square):
+        return None
+    memory = turn_memory(belief, board, referee_events(belief), None)
+    # Berkeley announces refusals. Only intervene on the first attempt.
+    if memory.failed:
+        return None
+
+    # An accepted back-rank capture always takes a non-pawn. Compare the
+    # expected number of attackers, which can exceed one (AI 2010, §5.2).
+    choice = None
+    best = float("inf")
+    for uci, move in moves.items():
+        if (
+            move.from_square != lead.from_square
+            or move.to_square == lead.to_square
+            or move.promotion != chess.QUEEN
+            or uci not in scores
+            or scores[uci].legal_probability <= 0
+            or uci[:4] in memory.recent
+        ):
+            continue
+        risk = control_at(cleared_path(belief, board, move), project_move(board, move), move.to_square)
+        if risk < best:
+            best, choice = risk, uci
+    return choice
 
 
 def _pawn_priority(

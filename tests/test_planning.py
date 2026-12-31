@@ -226,3 +226,57 @@ def test_bad_input_keeps_the_original_order():
     belief = _position("8/8/8/8/8/8/P5K1/R1B4R", "a2a3", "bad")
     assert _plan(belief) == belief.legal_actions
     assert _plan(replace(belief, visible_fen="bad fen")) == belief.legal_actions
+
+
+def test_berkeley_probe_uses_one_scored_diagonal_of_the_planned_pawn():
+    view = replace(
+        _position("8/1P3P2/8/8/8/8/8/7K", "b7b8q", "f7e8q", "b7a8n", "b7c8q", "b7a8q"),
+        ruleset="berkeley",
+    )
+    # Both diagonals have the same control. Preserve the search order on ties.
+    scores = _scores(view)
+    scores["b7b8q"] = ActionScore("b7b8q", 500)
+    assert _plan(view, scores) == ("b7c8q", "b7b8q", "f7e8q", "b7a8n", "b7a8q")
+    retry = after_attempt(view, "b7c8q", {"move_done": False})
+    assert _plan(retry, scores) == retry.legal_actions
+
+    scores["b7c8q"] = replace(scores["b7c8q"], legal_probability=0)
+    assert _plan(view, scores)[0] == "b7a8q"
+    del scores["b7a8q"]
+    assert _plan(view, scores) == view.legal_actions
+
+
+def test_berkeley_probe_skips_recent_refusals_and_preserves_other_priorities():
+    view = replace(
+        _position("8/1P6/8/8/8/8/8/7K", "b7b8q", "b7c8q", "b7a8q"),
+        ruleset="berkeley",
+        referee_log=(
+            {"actor": "self", "move_uci": "b7c8r", "move_done": False},
+            {"actor": "self", "move_uci": "g1h1"},
+            {"actor": "opponent"},
+        ),
+    )
+    assert _plan(view)[0] == "b7a8q"
+    for ruleset in ("wild16", "cincinnati"):
+        assert _plan(replace(view, ruleset=ruleset)) == view.legal_actions
+    for first in ("b7b8n", "b7c8q"):
+        actions = (first, "b7a8q")
+        assert _plan(replace(view, legal_actions=actions)) == actions
+    checked = replace(
+        view,
+        legal_actions=(*view.legal_actions, "h1g1"),
+        referee_log=({"actor": "opponent", "checks": ["CHECK_FILE"]},),
+    )
+    assert _plan(checked) == ("h1g1", *view.legal_actions)
+
+
+def test_berkeley_probe_distinguishes_two_squares_with_more_than_one_expected_attacker():
+    pieces = {chess.A5: 0.5, chess.C6: 1, chess.B6: 1, chess.E8: 1, chess.D7: 1, chess.A8: 0.25, chess.C8: 0.25}
+    view = replace(
+        _position("8/1P6/8/8/8/8/8/7K", "b7b8q", "b7c8q", "b7a8q"),
+        ruleset="berkeley",
+        opponent_pieces=tuple(pieces.get(sq, 0) for sq in chess.SQUARES),
+    )
+    # The projected controls are 19/14 on a8 and 47/28 on c8. Both would
+    # be 1 if clipped to a probability, which would preserve c8 first.
+    assert _plan(view) == ("b7a8q", "b7b8q", "b7c8q")

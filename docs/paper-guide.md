@@ -162,6 +162,34 @@ to the Approach C values. Checkpoints and the static fallback are unchanged.
 costs, promotion choices, checks, competing tactical goals and variants
 without a Cincinnati signal.
 
+## Berkeley promotion captures in 1.6.4
+
+Berkeley gives no pawn hint. A diagonal promotion, if accepted, takes a
+non-pawn because an opposing pawn cannot stay on its back rank. A straight
+promotion can leave the new queen beside an enemy rook or queen. The
+[planner](../src/darkboard_mcts/planning.py) now considers a capture before
+committing to that push. This is a local extension of the short-term
+capture goals in [Ciancarini and Gasparro (2012), §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf).
+
+Only a planned straight queen promotion outside check triggers this
+priority. Compare scored queen promotions by the same pawn with positive
+estimated legality. Skip recent failed routes. On each diagonal, project
+the accepted move and compare the expected number of attackers using
+[Ciancarini and Favini (2010), §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+Use the uncapped count so that two heavily attacked squares can still
+be distinguished. Prefer fewer attackers and keep search order on a tie.
+
+The first-attempt limit is local. A refusal costs clock time and is
+announced to the opponent. After any refusal, the normal search reranks
+all remaining attempts. It can still choose another promotion. A capture
+can also exchange the new queen when a straight promotion would have
+survived. The heuristic changes only the order of attempts and leaves
+the search values and the fallback intact.
+
+[Planner tests](../tests/test_planning.py) cover retries, ties, checks
+and the ruleset boundary. [Referee tests](../tests/test_variant_beliefs.py)
+exercise both colors from synthetic openings.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
