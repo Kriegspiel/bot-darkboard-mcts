@@ -244,6 +244,34 @@ tied or missing scores. The [referee tests](../tests/test_variant_beliefs.py)
 give White identical observations after two different Black replies and
 exercise the retry on the same turn.
 
+## Berkeley major piece safety in 1.6.7
+
+[Ciancarini and Favini (2010), §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+use control of the destination to estimate whether a king step will
+succeed. A refused step to an adjacent square provides evidence of
+enemy control there. In Berkeley the type of a captured enemy piece
+remains hidden, so the material estimate can miss an attacker.
+
+The [planner](../src/darkboard_mcts/planning.py) uses that evidence
+as a local tie-breaker. It reads the player's own refused king steps
+over the last three opposing turns, with the same
+[history boundaries](#local-extensions-in-150) as the king's safety
+estimate. On a quiet queen or rook move to one of those squares, look
+for another destination for that piece in the existing shortlist.
+The shortlist contains at most three moves within 25 centipawns of
+the best backed score, each with at least a 50% estimated chance of
+being legal. Take the first alternative without a recent king refusal
+that preserves any friendly support. Count support after vacating
+the source. This comparison also applies when no pawns remain.
+
+The opponent can move between turns. A recent refusal neither identifies
+the attacker nor proves that a threat persists. Keep the original
+destination available on a retry. Check evasions, urgent tactical
+responses and likely checks or captures come first. The search values
+and static fallback are unchanged. [Tests](../tests/test_planning.py)
+cover both colors, expiring evidence, support, the score cutoff and
+deadline handling.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

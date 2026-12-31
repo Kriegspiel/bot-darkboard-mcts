@@ -10,7 +10,7 @@ from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ActionScore
 from darkboard_mcts.evidence import RefereeEvent, check_direction, last_opponent_move, referee_events
 from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, project_move
-from darkboard_mcts.strategy import turn_memory
+from darkboard_mcts.strategy import defended_after, turn_memory
 
 
 # Gasparro appendices B–C use three candidates. The cutoff is unpublished.
@@ -93,16 +93,28 @@ def apply_priority_plan(
         return actions
 
     top = scores[actions[0]]
-    if (
-        max(top.check_probability, top.capture_probability) >= 0.5
-        or (belief.ply <= 1 and event is None)
-        or not (board.pawns or any(belief.opponent_pawns))
-    ):
+    if max(top.check_probability, top.capture_probability) >= 0.5 or (belief.ply <= 1 and event is None):
         return actions
     shortlist = [uci for uci in candidates if scores[uci].legal_probability >= 0.5][:_MAX_CANDIDATES]
     if len(shortlist) < 2 or shortlist[0] != actions[0]:
         return actions
 
+    lead = moves[actions[0]]
+    if belief.ruleset == "berkeley" and board.piece_type_at(lead.from_square) in (chess.QUEEN, chess.ROOK):
+        # A refused king step is evidence of control (AI 2010, §5.2).
+        # Prefer a near tie for the same piece without giving up support.
+        unsafe = turn_memory(belief, board, referee_events(belief), event).unsafe
+        if lead.to_square in unsafe:
+            supported = defended_after(board, color, lead)
+            for uci in shortlist[1:]:
+                move = moves[uci]
+                if move.from_square != lead.from_square or move.to_square in unsafe:
+                    continue
+                if not supported or defended_after(board, color, move):
+                    return actions if deadline is not None and time.monotonic() >= deadline else _first(actions, uci)
+
+    if not (board.pawns or any(belief.opponent_pawns)):
+        return actions
     blockers = sum(
         chess.BB_SQUARES[sq]
         for sq in chess.SQUARES

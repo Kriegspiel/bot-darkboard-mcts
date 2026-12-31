@@ -137,7 +137,7 @@ def _pawn_routes(memory: TurnMemory, belief: BeliefState, board: chess.Board, la
         memory.excluded_pawns.clear()
 
 
-def _defended_after(board: chess.Board, color: chess.Color, move: chess.Move) -> bool:
+def defended_after(board: chess.Board, color: chess.Color, move: chess.Move) -> bool:
     """Moving the queen or rook can uncover support along the same ray."""
     occupied = board.occupied & ~chess.BB_SQUARES[move.from_square]
     return bool(board.attackers_mask(color, move.to_square, occupied) & occupied)
@@ -161,7 +161,7 @@ def extra_retaliation_risk(
         or memory.last.checks
         or not MIN_CONTROL < control < FIRST_RECAPTURE
         or round(sum(belief.opponent_pawns) + sum(belief.opponent_pieces), 10) <= 3
-        or _defended_after(board, belief.color, move)
+        or defended_after(board, belief.color, move)
     ):
         return 0.0
     # The marginal maps can miss a pawn's support. Use the first-retaliation
@@ -174,7 +174,7 @@ def extra_retaliation_risk(
 def _major_safety(belief: BeliefState, board: chess.Board, move: chess.Move, piece: int) -> tuple[float, float]:
     """Separate the cost of king contact from the cost of giving a pawn try."""
     target = move.to_square
-    defended = _defended_after(board, belief.color, move)
+    defended = defended_after(board, belief.color, move)
     contact = 0.0
     if not defended:
         contact = sum(belief.opponent_king[sq] for sq in chess.scan_forward(chess.BB_KING_ATTACKS[target]))

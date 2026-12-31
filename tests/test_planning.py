@@ -351,3 +351,122 @@ def test_berkeley_probe_distinguishes_two_squares_with_more_than_one_expected_at
     # The projected controls are 19/14 on a8 and 47/28 on c8. Both would
     # be 1 if clipped to a probability, which would preserve c8 first.
     assert _plan(view) == ("b7a8q", "b7b8q", "b7c8q")
+
+
+def _refused_king_step():
+    return replace(
+        _position("8/8/8/8/R7/8/1K6/8", "a4d4", "b2c2", "a4e4"),
+        ruleset="berkeley",
+        referee_log=(
+            {"actor": "self", "move_uci": "c3d4", "move_done": False},
+            {"actor": "self", "move_uci": "c3b2"},
+            {"actor": "opponent"},
+        ),
+    )
+
+
+def test_berkeley_rook_uses_a_close_alternative_after_a_refused_king_step():
+    view = _refused_king_step()
+    # Preserve the piece selected by search, even with a higher-ranked king
+    # move available, and keep the original destination for a possible retry.
+    assert _plan(view) == ("a4e4", "a4d4", "b2c2")
+    retry = after_attempt(view, "a4e4", {"move_done": False})
+    assert _plan(retry) == ("a4d4", "b2c2")
+    for ruleset in ("wild16", "cincinnati"):
+        assert _plan(replace(view, ruleset=ruleset)) == view.legal_actions
+
+
+def test_berkeley_black_queen_avoids_both_recently_refused_steps():
+    view = BeliefState(
+        chess.BLACK,
+        "8/1k6/8/q7/8/8/8/8 b - - 0 1",
+        ("a5d5", "a5c5", "a5e5"),
+        ruleset="berkeley",
+        ply=32,
+        referee_turns=(
+            {
+                "black": [
+                    {"move_uci": "c6d5", "move_done": False},
+                    {"move_uci": "c6c5", "move_done": False},
+                    {"move_uci": "c6b7"},
+                ]
+            },
+            {"white": [{"move_done": True}]},
+        ),
+    )
+    assert _plan(view) == ("a5e5", "a5d5", "a5c5")
+    assert _plan(replace(view, legal_actions=view.legal_actions[:2])) == view.legal_actions[:2]
+
+
+def test_berkeley_major_requires_recent_own_evidence_and_a_scored_near_tie():
+    view = _refused_king_step()
+    refused, moved, reply = view.referee_log
+    shuttle = ({"actor": "self", "move_uci": "b2b3"}, reply, {"actor": "self", "move_uci": "b3b2"}, reply)
+    for history in (
+        ({**refused, "actor": "opponent"}, moved, reply),
+        (refused, moved, {**reply, "capture_square": "g6"}),
+        (refused, moved, reply, *shuttle, *shuttle),
+    ):
+        assert _plan(replace(view, referee_log=history)) == view.legal_actions
+    scores = _scores(view)
+    scores["a4e4"] = ActionScore("a4e4", -25)
+    assert _plan(view, scores)[0] == "a4e4"
+    for change in ({"score": -26}, {"legal_probability": 0.49}):
+        assert _plan(view, {**scores, "a4e4": replace(scores["a4e4"], **change)}) == view.legal_actions
+    del scores["a4e4"]
+    assert _plan(view, scores) == view.legal_actions
+
+
+def test_berkeley_major_keeps_tactical_priority_and_stops_on_timeout(monkeypatch):
+    view = _refused_king_step()
+    for change in ({"capture_probability": 0.5}, {"check_probability": 0.5}):
+        scores = _scores(view)
+        scores["a4d4"] = replace(scores["a4d4"], **change)
+        assert _plan(view, scores) == view.legal_actions
+    checked = replace(view, referee_log=(*view.referee_log[:-1], {"actor": "opponent", "checks": ["CHECK_FILE"]}))
+    assert _plan(checked)[0] == "b2c2"
+    ticks = iter((0.0, 1.0))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1.0))
+    assert _plan(view, deadline=0.5) == view.legal_actions
+
+
+def test_berkeley_major_keeps_friendly_support_when_changing_destination():
+    view = replace(
+        _refused_king_step(),
+        visible_fen="8/8/8/8/R7/4B3/1K6/8 w - - 0 1",
+        legal_actions=("a4d4", "a4e4", "a4f4"),
+    )
+    # The bishop defends d4 and f4. The closer-scoring e4 would leave the
+    # rook loose. If f4 is unavailable, keep the original plan.
+    assert _plan(view) == ("a4f4", "a4d4", "a4e4")
+    assert _plan(replace(view, legal_actions=view.legal_actions[:2])) == view.legal_actions[:2]
+
+
+def test_berkeley_search_uses_a_refusal_without_assuming_the_threat_persists():
+    projected = _refused_king_step()
+    view = BeliefState.from_api_state(
+        {
+            "your_color": "white",
+            "your_fen": projected.visible_fen,
+            "rule_variant": "berkeley",
+            "material_summary": {"black": {"pieces_remaining": 2}},
+            "ply": 15,
+            "allowed_moves": ["a4d4", "a4e4"],
+            "referee_log": list(projected.referee_log),
+        }
+    )
+    result = search(view, config=MCTSConfig(max_iterations=32))
+    refused, other = (result.root.children[uci] for uci in view.legal_actions)
+    assert (refused.visits, refused.value) > (other.visits, other.value)
+    assert result.actions == ("a4e4", "a4d4")
+
+    # Two silent replies fit the same view. Only the first leaves the
+    # knight attacking d4. Neither hidden board is supplied to search.
+    for reply, threatened in (("h8g8", True), ("f5e7", False)):
+        board = chess.Board("7k/8/8/5n2/R7/2K5/8/8 w - - 0 1")
+        assert not board.is_legal(chess.Move.from_uci("c3d4"))
+        board.push_uci("c3b2")
+        board.push_uci(reply)
+        assert not board.is_check()
+        assert board.is_attacked_by(chess.BLACK, chess.D4) == threatened
+        assert not board.is_attacked_by(chess.BLACK, chess.E4)
