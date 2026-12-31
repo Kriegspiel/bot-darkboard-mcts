@@ -205,7 +205,7 @@ A refusal in Wild 16 is private and leaves the player on move. When
 choosing between a quiet move and an announced pawn capture, use the
 refusal cost to rank the routes even if all estimates are negative.
 This can spend more time on retries and can leave another piece exposed.
-Cincinnati still requires a positive estimate because its refusals are public.
+In 1.6.5 Cincinnati still required a positive estimate because its refusals were public.
 
 Check evasions come first. Keep an existing likely capture, recapture
 or check. A capturing promotion can replace a straight promotion only
@@ -215,6 +215,34 @@ excluded by the [count deductions](#local-extensions-in-150).
 After a refusal, search again from the updated player view.
 [Tests](../tests/test_planning.py) cover both colors, private retries,
 shared targets and the distinction between count and yes/no hints.
+
+## Cincinnati retries in 1.6.6
+
+[Ciancarini and Gasparro (2012), §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+identify a pawn announcement as a short-term goal. A Cincinnati “yes”
+guarantees at least one legal pawn capture. A refusal rules out that route
+and leaves the position unchanged. The guarantee still holds, even when
+several other diagonals are possible and each has a low estimated chance
+of working.
+
+The [planner](../src/darkboard_mcts/planning.py) now uses the
+[1.6.3 estimate](#cincinnati-pawn-capture-priorities-in-163) to order
+eligible routes even when every estimate is nonpositive. This is a local
+choice. For example, if two tries score −33 and −45 centipawns after
+refusal costs, try the first before committing to a quiet move. After a
+refusal, search again using the revised occupancy maps. Only scored
+attempts with a possible capture and positive estimated legality qualify.
+A capturing promotion can displace a straight promotion only if its
+estimate is higher and positive. Check evasions and other tactical
+priorities come first.
+
+Cincinnati announces a refusal without disclosing the route. More probes
+cost time and can help an opponent infer what the player is trying to do.
+Choosing a pawn capture can also leave another piece exposed.
+[Planner tests](../tests/test_planning.py) cover negative estimates and
+tied or missing scores. The [referee tests](../tests/test_variant_beliefs.py)
+give White identical observations after two different Black replies and
+exercise the retry on the same turn.
 
 ## Assumptions and limits
 

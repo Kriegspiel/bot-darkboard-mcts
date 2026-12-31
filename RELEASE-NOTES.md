@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.6 — Cincinnati pawn captures after a refusal
+
+- Keep looking for a confirmed pawn capture when each individual try
+  looks unlikely. Rank the routes by expected gain, including refusal
+  cost, and reconsider the remaining attempts after a miss.
+- Cincinnati announces refusals to the opponent. The extra tries can
+  reveal information and cost time. The normal one-second retry wait
+  applies while at least ten seconds remain. See the
+  [planner and tradeoffs](docs/paper-guide.md#cincinnati-retries-in-166).
+- Check evasions, straight promotion safeguards, the clock cap and the
+  static fallback are unchanged. No changes to Wild 16, Berkeley,
+  dependencies, settings or saved games.
+
 ## 1.6.5 — Wild 16 pawn capture priorities
 
 - When the referee announces a pawn try, consider captures outside the
