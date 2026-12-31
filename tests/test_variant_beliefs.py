@@ -360,3 +360,38 @@ def test_typed_queen_recaptures_use_control_for_both_reply_distributions(ruleset
     assert set(action.own_outcomes) == {"capture", "pawn_capture"}
     for outcome in action.own_outcomes.values():
         assert outcome.opponent_outcomes["capture_d4"].probability == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(
+    ("line", "straight", "capture"),
+    [
+        ("a2a4 b7b5 a4b5 b8c6 b5b6 g8f6 b6b7 d7d6", "b7b8q", "b7a8q"),
+        ("h2h3 a7a5 b2b4 a5b4 b1c3 b4b3 g1f3 b3b2 d2d3", "b2b1q", "b2a1q"),
+    ],
+)
+def test_berkeley_search_probes_the_less_exposed_promotion_before_pushing(line, straight, capture):
+    from darkboard_mcts.local_benchmark import _public_material_summary, _visible_fen
+
+    game = KriegspielGame(ruleset="berkeley")
+
+    def attempt(uci):
+        return game.ask_for(KriegspielMove(QuestionAnnouncement.COMMON, chess.Move.from_uci(uci)))
+
+    for uci in line.split():
+        assert attempt(uci).move_done
+    side = chess.COLOR_NAMES[game.turn]
+    view = _view(
+        "berkeley",
+        your_color=side,
+        your_fen=_visible_fen(game, side),
+        allowed_moves=sorted(m.chess_move.uci() for m in game.possible_to_ask),
+        material_summary=_public_material_summary(game),
+        ply=len(line.split()) + 1,
+    )
+    result = search(view, config=MCTSConfig(max_iterations=96))
+    assert result.root.children[straight].visits > result.root.children[capture].visits
+    assert result.actions[0] == capture
+    assert set(result.actions) == set(view.legal_actions)
+    reply = attempt(capture)
+    assert reply.move_done and reply.capture_at_square == chess.parse_square(capture[2:4])
+    assert reply.captured_piece_announcement is None

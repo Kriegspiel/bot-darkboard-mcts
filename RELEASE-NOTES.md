@@ -1,5 +1,16 @@
 # Release Notes
 
+## 1.6.4 — Berkeley promotion captures
+
+- Before a planned straight queen promotion, try one diagonal with the
+  same pawn. Prefer the target with fewer expected attackers. A successful
+  probe captures a non-pawn while promoting.
+- Restrict this priority to the first attempt of a turn and skip recent
+  failed routes. A miss costs time and gives a public refusal. See the
+  [model and limits](docs/paper-guide.md#berkeley-promotion-captures-in-164).
+- Check responses, the static fallback, Cincinnati and Wild 16 keep their
+  previous behavior. No configuration, dependency or checkpoint changes.
+
 ## 1.6.3 — Cincinnati pawn-capture priorities
 
 - When the referee confirms a pawn capture is possible, consider profitable
