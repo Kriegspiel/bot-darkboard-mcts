@@ -88,6 +88,8 @@ def apply_priority_plan(
         priority = _contact_check(belief, board, moves, scores, candidates[:_MAX_CANDIDATES])
     elif belief.ruleset == "berkeley":
         priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
+        if not priority and not (event and event.capture_square is not None):
+            priority = _ladder_check(belief, board, moves, scores)
     elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
         priority = _mating_net(belief, board, moves, scores)
     if priority:
@@ -152,6 +154,53 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+_LADDER_LINES = (
+    (chess.BB_RANK_1, chess.BB_RANK_2, "CHECK_RANK"),
+    (chess.BB_RANK_8, chess.BB_RANK_7, "CHECK_RANK"),
+    (chess.BB_FILE_A, chess.BB_FILE_B, "CHECK_FILE"),
+    (chess.BB_FILE_H, chess.BB_FILE_G, "CHECK_FILE"),
+)
+
+
+def _ladder_check(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """Keep one major on a recent checking line and close the adjacent edge."""
+    majors = board.queens | board.rooks
+    if majors.bit_count() < 2:
+        return None
+    recent = [event for event in referee_events(belief) if event.ours and event.move_done][-2:]
+    if len(recent) < 2 or any(not event.checks or not event.uci for event in recent):
+        return None
+    try:
+        checks = [(chess.BB_SQUARES[chess.Move.from_uci(e.uci).to_square], e.checks) for e in recent]
+    except ValueError:
+        return None
+
+    best = 0.5
+    choice = None
+    for edge, line, direction in _LADDER_LINES:
+        if not any(square & majors & line and direction in directions for square, directions in checks):
+            continue
+        # Keep the checking line intact. A different major crosses it
+        # from the interior to reach the edge.
+        sources = majors & ~(edge | line)
+        for uci, move in moves.items():
+            if not sources & chess.BB_SQUARES[move.from_square] or not edge & chess.BB_SQUARES[move.to_square]:
+                continue
+            score = scores.get(uci)
+            if score is None or score.check_probability < 0.5 or score.legal_probability <= best:
+                continue
+            mass = mating_net_mass(belief, board, move, ladder_edge=edge)
+            value = mass * score.legal_probability
+            if value > best:
+                best, choice = value, uci
+    return choice
 
 
 def _contact_check(
