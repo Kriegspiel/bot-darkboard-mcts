@@ -84,6 +84,8 @@ def apply_priority_plan(
     if event and event.minimum_pawn_tries:
         # A short-term goal can lie outside the formation shortlist (ICEC 2012, §4).
         priority = _pawn_priority(belief, board, event, moves, scores, priority or actions[0]) or priority
+    elif belief.ruleset == "cincinnati" and not priority and candidates:
+        priority = _contact_check(belief, board, moves, scores, candidates[:_MAX_CANDIDATES])
     elif belief.ruleset == "berkeley":
         priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
     elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
@@ -150,6 +152,41 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _contact_check(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+    shortlist: list[str],
+) -> str | None:
+    """Compare likely checks by the same major against one likely king."""
+    lead = moves[shortlist[0]]
+    top = scores[shortlist[0]]
+    piece = board.piece_type_at(lead.from_square)
+    if piece not in (chess.ROOK, chess.QUEEN) or top.check_probability < 0.5 or top.capture_probability >= 0.5:
+        return None
+    king = next((sq for sq, mass in enumerate(belief.opponent_king) if mass > 0.5), None)
+    if king is None or mating_net_mass(belief, board, lead) > 0.5:
+        return None
+    distance = chess.square_manhattan_distance if piece == chess.ROOK else chess.square_distance
+    for uci, move in moves.items():
+        if move.from_square != lead.from_square or uci not in scores:
+            continue
+        target = move.to_square
+        if distance(target, king) != 1:
+            continue
+        # A hidden blocker cannot interrupt our king's support. With
+        # other defenders, require a near tie in the normal shortlist.
+        if uci not in shortlist and not board.kings & chess.BB_KING_ATTACKS[target]:
+            continue
+        if scores[uci].legal_probability < 0.5 or scores[uci].check_probability < 0.5:
+            continue
+        # The net also rules out the enemy king taking an unsupported checker.
+        if mating_net_mass(belief, board, move) > 0.5:
+            return uci
+    return None
 
 
 def _mating_net(

@@ -564,3 +564,91 @@ def test_wild16_defers_when_the_remaining_pawn_may_have_promoted(color):
         uncertain = replace(view, opponent_pawns=tuple(pawns.get(sq, 0.0) for sq in squares))
         assert _plan(uncertain, scores) == view.legal_actions
     assert _plan(replace(view, opponent_pawns=(0.0,) * 64), scores) == view.legal_actions
+
+
+def _contact_view(color=chess.WHITE, *, queen=False):
+    if queen:
+        position, actions = "8/8/1QK5/8/8/8/8/8", ("b6a6", "b6b7", "b6b8")
+    else:
+        position, actions = "8/2R5/2N5/8/8/8/6K1/8", ("c7c8", "c7a7", "c7d7")
+    board = chess.Board(position + " w - - 0 1")
+    if not color:
+        board = board.mirror()
+        actions = ("b3a3", "b3b2", "b3b1") if queen else ("c2c1", "c2a2", "c2d2")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    return BeliefState(
+        color, board.fen(), actions, ruleset="cincinnati", ply=34,
+        material_summary={"black" if color else "white": {"pieces_remaining": 2, "pawns_captured": 7}},
+        opponent_king=tuple(float(sq == chess.A8) for sq in squares),
+        opponent_pawns=tuple(float(sq == chess.H6) for sq in squares),
+    )
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+@pytest.mark.parametrize("queen", [False, True])
+def test_cincinnati_prefers_supported_contact_to_a_check_with_an_escape(color, queen):
+    view = _contact_view(color, queen=queen)
+    lead, contact, retry = view.legal_actions
+    scores = {k: ActionScore(k, -10 * i, check_probability=1) for i, k in enumerate(view.legal_actions)}
+    assert _plan(view, scores) == (contact, lead, retry)
+
+    # Independent legal-board example. Only the grader sees the two hidden men.
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.A8 if color else chess.A1, chess.Piece(chess.KING, not color))
+    board.set_piece_at(chess.H6 if color else chess.H3, chess.Piece(chess.PAWN, not color))
+    assert board.is_valid()
+    board.push_uci(lead)
+    assert board.is_check() and not board.is_checkmate()
+    board.pop()
+    board.push_uci(contact)
+    assert board.is_checkmate()
+
+
+def test_cincinnati_king_support_can_reach_beyond_the_shortlist():
+    view = _contact_view(queen=True)
+    lead, contact, retry = view.legal_actions
+    result = search(view, config=MCTSConfig(max_iterations=128, time_budget_seconds=2))
+    first, second = (result.root.children[k] for k in (lead, contact))
+    assert first.visits > second.visits and first.value > second.value + 25
+    assert result.actions == (contact, lead, retry)
+
+
+def test_cincinnati_contact_keeps_an_existing_net_and_does_not_switch_pieces():
+    view = _contact_view(queen=True)
+    lead, contact, retry = view.legal_actions
+    scores = {k: ActionScore(k, -i, check_probability=1) for i, k in enumerate(view.legal_actions)}
+    assert _plan(replace(view, legal_actions=(contact, lead, retry)), scores)[0] == contact
+    other = replace(view, visible_fen="8/8/1QK5/8/8/8/8/7R w - - 0 1", legal_actions=("h1h8", contact, retry))
+    scores["h1h8"] = ActionScore("h1h8", 0, check_probability=1)
+    assert _plan(other, scores) == other.legal_actions
+
+
+def test_cincinnati_contact_respects_uncertainty_and_tactical_priorities():
+    view = _contact_view()
+    lead, contact, retry = view.legal_actions
+    scores = {k: ActionScore(k, -10 * i, check_probability=1) for i, k in enumerate(view.legal_actions)}
+    assert _plan(view, scores)[0] == contact
+    for uci, changes in (
+        (lead, {"check_probability": 0.49}),
+        (lead, {"capture_probability": 0.5}),
+        (contact, {"legal_probability": 0.49}),
+        (contact, {"check_probability": 0.49}),
+        (contact, {"score": -26}),
+    ):
+        assert _plan(view, {**scores, uci: replace(scores[uci], **changes)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead], retry: scores[retry]}) == view.legal_actions
+    uncertain = tuple(0.5 if sq in (chess.A8, chess.E8) else 0.0 for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_king=uncertain), scores) == view.legal_actions
+    for event in ({"next_turn_has_pawn_capture": True}, {"capture_square": "c8"}):
+        before = replace(view, referee_log=({"actor": "opponent", "move_done": True, **event},))
+        assert _plan(before, scores) == view.legal_actions
+    for ruleset in ("berkeley", "wild16"):
+        other = replace(view, ruleset=ruleset, material_summary={})
+        assert _plan(other, scores) == view.legal_actions
+    assert _plan(view, scores, deadline=0.0) == view.legal_actions
+
+
+def test_cincinnati_does_not_offer_a_contact_check_the_king_can_take():
+    view = replace(_contact_view(queen=True), visible_fen="8/8/1Q6/8/3K4/8/8/8 w - - 0 1")
+    scores = {k: ActionScore(k, -i, check_probability=1) for i, k in enumerate(view.legal_actions)}
+    assert _plan(view, scores) == view.legal_actions

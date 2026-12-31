@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.9 — Cincinnati contact checks
+
+- When choosing between checks by the same rook or queen, prefer a
+  supported check next to the likely enemy king if it covers every
+  modeled escape. Stay within the usual shortlist unless our own king
+  protects the checking square directly.
+- An unseen defender can still capture the checker. A mistaken king
+  estimate can also cost material or a public refusal. See the
+  [decision rule and limits](docs/paper-guide.md#cincinnati-contact-checks-in-169).
+- Preserve check evasions, urgent pawn and capture responses, retries,
+  clock limits and the static fallback. No changes to Wild 16,
+  Berkeley, dependencies, settings or checkpoints.
+
 ## 1.6.8 — Wild 16 mating nets
 
 - When the opponent has two men left and seven pawn captures have
