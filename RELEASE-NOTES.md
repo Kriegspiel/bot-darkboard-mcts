@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.7 — Berkeley queen and rook safety
+
+- If the referee recently refused a king step, prefer moving the same
+  queen or rook to a different square when the search finds a close
+  alternative. Keep friendly support when the original target has it.
+- A refusal records a past threat. The opponent may have moved since
+  then. Keep the original move available and preserve check evasions,
+  likely checks and captures, and the existing tactical priorities.
+  See the [decision rule and limits](docs/paper-guide.md#berkeley-major-piece-safety-in-167).
+- Wild 16, Cincinnati, the static fallback, clock limits, dependencies,
+  settings and checkpoints are unchanged.
+
 ## 1.6.6 — Cincinnati pawn captures after a refusal
 
 - Keep looking for a confirmed pawn capture when each individual try
