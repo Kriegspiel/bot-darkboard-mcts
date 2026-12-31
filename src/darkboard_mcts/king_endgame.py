@@ -38,7 +38,9 @@ def _immobile(kings: int, attacks: int) -> int:
     return kings & ~_neighbors(chess.BB_ALL & ~attacks)
 
 
-def mating_net_mass(belief: BeliefState, board: chess.Board, move: chess.Move) -> float:
+def mating_net_mass(
+    belief: BeliefState, board: chess.Board, move: chess.Move, *, ladder_edge: int = 0
+) -> float:
     """Estimate checked kings without an escape after a rook or queen move.
 
     Favini §4.5.4 tests for isolated kings even with other men left.
@@ -49,8 +51,13 @@ def mating_net_mass(belief: BeliefState, board: chess.Board, move: chess.Move) -
     kings &= ~(board.occupied | after.occupied | chess.between(move.from_square, move.to_square))
     attacks = _controlled(after)
     trapped = _immobile(kings, attacks)
-    # Avoid a possible stalemate or a king capture of either major piece.
-    if trapped & ~attacks or kings & _neighbors((after.queens | after.rooks) & ~attacks):
+    if trapped & ~attacks:
+        return 0.0
+    if ladder_edge:
+        # The Berkeley planner requires a majority on the checked edge.
+        # A king able to take a major is mobile and contributes no weight.
+        trapped &= ladder_edge
+    elif kings & _neighbors((after.queens | after.rooks) & ~attacks):
         return 0.0
     return sum(belief.opponent_king[sq] for sq in chess.scan_forward(trapped))
 

@@ -652,3 +652,85 @@ def test_cincinnati_does_not_offer_a_contact_check_the_king_can_take():
     view = replace(_contact_view(queen=True), visible_fen="8/8/1Q6/8/3K4/8/8/8 w - - 0 1")
     scores = {k: ActionScore(k, -i, check_probability=1) for i, k in enumerate(view.legal_actions)}
     assert _plan(view, scores) == view.legal_actions
+
+
+def _ladder_view(color=chess.WHITE, on_file=False, piece=chess.ROOK):
+    def square(name):
+        sq = chess.parse_square(name)
+        if on_file:
+            sq = chess.square(chess.square_rank(sq), chess.square_file(sq))
+        return sq if color else 63 - sq
+
+    def uci(move):
+        return chess.Move(square(move[:2]), square(move[2:])).uci()
+
+    # Rf5+ (or Qf5+) Ke7 Rc7+ Kd8. A king on g8 could take the
+    # checker on f8. Mirror the position onto all four edges.
+    board = chess.Board(None)
+    board.turn = color
+    for name, kind in (("b6", chess.KING), ("c7", chess.ROOK), ("f5", piece)):
+        board.set_piece_at(square(name), chess.Piece(kind, color))
+    history = (
+        {"actor": "self", "move_uci": uci("e5f5"), "special_announcement": "CHECK_RANK" if on_file else "CHECK_FILE"},
+        {"actor": "opponent"},
+        {"actor": "self", "move_uci": uci("c6c7"), "special_announcement": "CHECK_FILE" if on_file else "CHECK_RANK"},
+        {"actor": "opponent"},
+    )
+    kings = {square("d8"): 0.6, square("g8"): 0.4}
+    view = BeliefState(
+        color, board.fen(), tuple(map(uci, ("c7c8", "f5f8", "f5f6"))), ruleset="berkeley", ply=31,
+        referee_log=history, opponent_king=tuple(kings.get(sq, 0.0) for sq in chess.SQUARES),
+        opponent_pieces=tuple(float(sq == square("h6")) for sq in chess.SQUARES),
+    )
+    scores = {
+        k: ActionScore(k, -100 * i, check_probability=0.8, legal_probability=0.9)
+        for i, k in enumerate(view.legal_actions)
+    }
+    board.set_piece_at(square("d8"), chess.Piece(chess.KING, not color))
+    board.set_piece_at(square("h6"), chess.Piece(chess.KNIGHT, not color))
+    return view, scores, board
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+@pytest.mark.parametrize("on_file", [False, True])
+@pytest.mark.parametrize("piece", [chess.ROOK, chess.QUEEN])
+def test_berkeley_ladder_keeps_the_checking_line_and_closes_the_edge(color, on_file, piece):
+    view, scores, board = _ladder_view(color, on_file, piece)
+    lead, mate, retry = view.legal_actions
+    assert _plan(view, scores) == (mate, lead, retry)
+    assert board.is_valid()
+    board.push_uci(lead)
+    assert board.is_check() and not board.is_checkmate()
+    board.pop()
+    board.push_uci(mate)
+    assert board.is_checkmate()
+
+
+def test_berkeley_ladder_requires_two_recent_checks_and_the_matching_line():
+    view, scores, _ = _ladder_view()
+    first, reply, second, last = view.referee_log
+    for history in (
+        (second, last),
+        ({**first, "special_announcement": None}, reply, second, last),
+        (first, reply, {**second, "special_announcement": "CHECK_FILE"}, last),
+        (first, reply, {**second, "move_uci": "c6b6"}, last),
+        (first, reply, {**second, "move_uci": "?"}, last),
+        (first, reply, second, {**last, "capture_square": "a4"}),
+    ):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    refused = {"actor": "self", "move_done": False, "move_uci": "c6c8"}
+    retry = replace(view, referee_log=(first, reply, refused, second, last))
+    assert _plan(retry, scores)[0] == "f5f8"
+
+
+def test_berkeley_ladder_requires_a_visited_check_with_majority_support():
+    view, scores, _ = _ladder_view()
+    lead, mate, retry = view.legal_actions
+    # Only 60% of the king estimate is trapped. At 80% legality
+    # the discounted support drops below half.
+    for change in ({"legal_probability": 0.8}, {"check_probability": 0.49}):
+        assert _plan(view, {**scores, mate: replace(scores[mate], **change)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead], retry: scores[retry]}) == view.legal_actions
+    assert _plan(view, scores, deadline=0.0) == view.legal_actions
+    for ruleset in ("wild16", "cincinnati"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions

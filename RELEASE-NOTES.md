@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.10 — Berkeley ladder mates
+
+- After two consecutive checks, keep a rook or queen on a line next
+  to the edge while another tries to close the king’s escapes. Require
+  a majority of the king estimate on the trapped edge after accounting
+  for the chance of a refusal.
+- The attempt can still cost a public refusal or a major piece. Another
+  defender may intervene, or the king may be elsewhere. See the
+  [decision rule and limits](docs/paper-guide.md#berkeley-ladder-mates-in-1610).
+- Keep check evasions, promotions, capture responses, retry order and
+  the static fallback. No changes to Cincinnati, Wild 16, clock limits,
+  dependencies or checkpoints.
+
 ## 1.6.9 — Cincinnati contact checks
 
 - When choosing between checks by the same rook or queen, prefer a

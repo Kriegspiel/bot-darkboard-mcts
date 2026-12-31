@@ -348,6 +348,41 @@ the king-supported exception in search. Check evasions, pawn notices,
 promotion and recapture priorities, the confirmed lone-king solver and
 the static fallback keep their existing behavior.
 
+## Berkeley ladder mates in 1.6.10
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give short tactical goals priority over formations. [Favini, §4.5.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+tests whether kings have neighboring escapes in sparse endings. The
+Berkeley rule below is a local extension of these ideas to positions
+where other men may still interfere.
+
+For example, suppose White has a king on b6 and rooks on c7 and f5.
+Against a king on d8 and knight on h6, Rc8+ leaves e7 open. Rf8#
+keeps the c7 rook on the seventh rank and closes the eighth. A king
+on g8 instead could take the checking rook.
+
+The [planner](../src/darkboard_mcts/planning.py) looks at our last
+two completed moves. Both must have given check. One must have ended
+on the rank or file next to the edge with a matching check announcement
+and a friendly rook or queen still on that square. A different major
+piece must cross that line from the interior to reach the edge. Skip
+this priority in check, after an opponent capture or when a promotion
+already takes priority.
+
+Consider only visited moves with at least a 50% estimated chance of
+check. Use the [king escape test](../src/darkboard_mcts/king_endgame.py)
+on the friendly board. Reject possible stalemates. Sum the probability
+of checked kings on that edge with no escape, then multiply by the
+move’s estimated chance of acceptance. Choose the highest result
+strictly above 50%, preserving search order on ties and for retries.
+
+A king that can take a major contributes zero to this sum. In Berkeley
+that possibility alone does not veto the move. The thresholds and
+this risk tradeoff are local choices. The product is a ranking heuristic.
+Hidden defenders, blocked lines and errors in the king estimate can
+cost a piece or a public refusal. [Tests](../tests/test_planning.py)
+cover every edge, both major pieces and the history and score limits.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
