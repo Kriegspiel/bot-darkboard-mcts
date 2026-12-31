@@ -272,6 +272,39 @@ and static fallback are unchanged. [Tests](../tests/test_planning.py)
 cover both colors, expiring evidence, support, the score cutoff and
 deadline handling.
 
+## Wild 16 mating nets in 1.6.8
+
+[Favini’s dissertation, §4.5.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+describes looking for kings with no neighboring escape squares when
+at most two other enemy men remain. The [lone-king search](../src/darkboard_mcts/king_endgame.py)
+already distinguishes mate from stalemate against a confirmed bare king.
+With another man left, that search cannot know the opponent’s replies.
+
+The [planner](../src/darkboard_mcts/planning.py) applies a narrower
+local heuristic in Wild 16. It requires two opposing men remaining and
+seven announced pawn captures. The last man besides the king might
+still be a pawn. Promotions are hidden, so the count cannot prove this.
+Check responses, announced pawn tries and existing promotion priorities
+come first. Skip the heuristic immediately after an opponent capture.
+
+Consider scored queen and rook moves with at least a 50% estimated
+chance of acceptance and at least a 50% estimated chance of check.
+Project the move on the friendly board. Exclude estimated king squares
+on the move’s path or occupied by a friendly man. For every other
+square with positive king probability, test whether any neighboring
+square escapes friendly control. A possible king capture of a queen
+or rook, or an immobile king outside check, rules out this priority.
+
+Prefer the move with the largest total estimated king probability
+on checked squares with no escape. Keep the search order on ties
+and when the total is zero. No attempt is removed. Another enemy
+man could block an attack, capture the checker or otherwise prevent
+mate. A zero in the king map can also hide a genuine possibility.
+[Geometry tests](../tests/test_king_endgame.py) cover stalemate and
+exposed rooks. [Planner tests](../tests/test_planning.py) compare
+both colors with independent legal replies and exercise the score,
+referee and deadline boundaries.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

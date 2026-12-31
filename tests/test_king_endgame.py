@@ -183,3 +183,20 @@ def test_even_a_zero_probability_king_can_make_a_move_stalemate():
     belief = replace(belief, opponent_king=tuple(float(s == chess.C8) for s in chess.SQUARES))
     assert _support(belief) == chess.BB_A8 | chess.BB_C8
     assert rank_king_endgame(belief, belief.legal_actions)[0] == "b6b7"
+
+
+def test_mating_net_discounts_stalemate_and_king_captures_with_another_man_left():
+    from darkboard_mcts.king_endgame import mating_net_mass
+
+    def mass(fen, uci, squares):
+        view = replace(_belief(fen), opponent_king=tuple(squares.get(sq, 0.0) for sq in chess.SQUARES))
+        return mating_net_mass(view, chess.Board(fen), chess.Move.from_uci(uci))
+
+    # Qc7 mates on c8, but a king on a8 would have no move and no check.
+    assert mass(QUEEN, "b6c7", {chess.C8: 1}) == 1
+    assert mass(QUEEN, "b6c7", {chess.C8: 0.99, chess.A8: 0.01}) == 0
+    assert mass(QUEEN, "b6b7", {chess.C8: 0.75, chess.A8: 0.25}) == 0.25
+    # Rh8 would trap Ka8 or Kb8, but Kg8 could take the rook.
+    assert mass(ROOK, "h7h8", {chess.A8: 0.5, chess.B8: 0.5}) == 1
+    assert mass(ROOK, "h7h8", {chess.A8: 0.99, chess.G8: 0.01}) == 0
+    assert mass(ROOK, "h7h8", {}) == 0

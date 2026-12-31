@@ -1,8 +1,9 @@
-"""Online lone-king metaposition search (Favini, chapters 6–7).
+"""King mobility in sparse endings (Favini, §4.5.4 and chapters 6–7).
 
-The mask contains *all* compatible opposing king squares, independently of the
-probability estimates used in the middlegame. The board always contains only
-our men. No referee board, game-specific cache or external tablebase is used.
+Against a confirmed lone king the mask contains *all* compatible king
+squares, independently of the middlegame estimates. With another man
+remaining, a separate heuristic uses the estimated king map. The board
+always contains only our men.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import chess
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evidence import check_direction, referee_events
+from darkboard_mcts.outcome_model import project_move
 
 
 def _neighbors(mask: int) -> int:
@@ -29,6 +31,28 @@ def _controlled(board: chess.Board) -> int:
     for square in chess.scan_forward(board.occupied):
         attacks |= board.attacks_mask(square)
     return attacks
+
+
+def _immobile(kings: int, attacks: int) -> int:
+    """King squares without an adjacent escape or an undefended capture."""
+    return kings & ~_neighbors(chess.BB_ALL & ~attacks)
+
+
+def mating_net_mass(belief: BeliefState, board: chess.Board, move: chess.Move) -> float:
+    """Estimate checked kings without an escape after a rook or queen move.
+
+    Favini §4.5.4 tests for isolated kings even with other men left.
+    Their moves and possible interference with sliding attacks are unknown.
+    """
+    after = project_move(board, move)
+    kings = sum(chess.BB_SQUARES[sq] for sq, mass in enumerate(belief.opponent_king) if mass > 0)
+    kings &= ~(board.occupied | after.occupied | chess.between(move.from_square, move.to_square))
+    attacks = _controlled(after)
+    trapped = _immobile(kings, attacks)
+    # Avoid a possible stalemate or a king capture of either major piece.
+    if trapped & ~attacks or kings & _neighbors((after.queens | after.rooks) & ~attacks):
+        return 0.0
+    return sum(belief.opponent_king[sq] for sq in chess.scan_forward(trapped))
 
 
 def _check(board: chess.Board, target: int) -> tuple[str, ...]:
@@ -211,7 +235,7 @@ def _try_move(board: chess.Board, kings: int, move: chess.Move) -> _Outcome:
     attacks = _controlled(after)
     # A king may take an undefended man. An occupied square defended by
     # another man is already included in attacks, even on a blocked ray.
-    immobile = legal & ~_neighbors(chess.BB_ALL & ~attacks)
+    immobile = _immobile(legal, attacks)
     mates = immobile & attacks
     stalemates = immobile & ~attacks
     losses = legal & _neighbors(after.occupied & ~attacks)

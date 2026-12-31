@@ -470,3 +470,80 @@ def test_berkeley_search_uses_a_refusal_without_assuming_the_threat_persists():
         assert not board.is_check()
         assert board.is_attacked_by(chess.BLACK, chess.D4) == threatened
         assert not board.is_attacked_by(chess.BLACK, chess.E4)
+
+
+def _sparse_wild16(color=chess.WHITE):
+    board = chess.Board("8/8/1QK5/8/8/8/8/4R3 w - - 0 1")
+    actions = ("b6c7", "b6b7", "e1e8", "e1a1")
+    if color == chess.BLACK:
+        board = board.mirror()
+        actions = ("b3c2", "b3b2", "e8e1", "e8a8")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    return BeliefState(
+        color,
+        board.fen(),
+        actions,
+        ply=41,
+        material_summary={"black" if color else "white": {"pieces_remaining": 2, "pawns_captured": 7}},
+        opponent_king=tuple(0.5 if sq in (chess.A8, chess.C8) else 0.0 for sq in squares),
+        opponent_pawns=tuple(float(sq == chess.H7) for sq in squares),
+    )
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_search_checks_all_estimated_king_squares_before_choosing_a_finish(color):
+    view = _sparse_wild16(color)
+    _, queen, rook, _ = view.legal_actions
+    result = search(view, config=MCTSConfig(max_iterations=32))
+    assert not result.used_endgame and not result.used_fallback
+    assert result.root.children[queen].visits > result.root.children[rook].visits
+    assert result.actions[0] == rook
+    assert set(result.actions) == set(view.legal_actions)
+
+    # Only the referee knows which king square is occupied. The last pawn
+    # has moves in both positions, but cannot answer this check.
+    for king in (chess.A8, chess.C8):
+        board = chess.Board(view.visible_fen)
+        square = king if color else chess.square_mirror(king)
+        board.set_piece_at(square, chess.Piece(chess.KING, not color))
+        board.set_piece_at(chess.H7 if color else chess.H2, chess.Piece(chess.PAWN, not color))
+        assert board.is_valid()
+        board.push_uci(rook)
+        assert board.is_checkmate()
+
+
+def test_wild16_mating_net_needs_a_likely_scored_check_and_preserves_retries():
+    view = _sparse_wild16()
+    first, _, rook, _ = view.legal_actions
+    scores = _scores(view)
+    scores[first] = replace(scores[first], check_probability=0.5)
+    scores[rook] = ActionScore(rook, -100, legal_probability=0.5, check_probability=0.5)
+    assert _plan(view, scores)[0] == rook
+    retry = after_attempt(view, rook, {"move_done": False})
+    assert _plan(retry, scores) == retry.legal_actions
+    for change in ({"legal_probability": 0.49}, {"check_probability": 0.49}):
+        assert _plan(view, {**scores, rook: replace(scores[rook], **change)})[0] == first
+    del scores[rook]
+    assert _plan(view, scores)[0] == first
+
+
+def test_wild16_mating_net_defers_to_announcements_and_other_endings(monkeypatch):
+    view = _sparse_wild16()
+    scores = _scores(view)
+    rook = view.legal_actions[2]
+    scores[rook] = replace(scores[rook], check_probability=1)
+    assert _plan(view, scores)[0] == rook
+    for rule in ("berkeley", "cincinnati"):
+        assert _plan(replace(view, ruleset=rule), scores) == view.legal_actions
+    for side in (
+        {},
+        {"pieces_remaining": 2},
+        {"pieces_remaining": 2, "pawns_captured": 8},
+        {"pieces_remaining": 3, "pawns_captured": 7},
+    ):
+        assert _plan(replace(view, material_summary={"black": side}), scores) == view.legal_actions
+    for event in ({"capture_square": "h1"}, {"next_turn_pawn_tries": 1}):
+        assert _plan(replace(view, referee_log=({"actor": "opponent", **event},)), scores) == view.legal_actions
+    ticks = iter((0.0, 1.0))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1.0))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
