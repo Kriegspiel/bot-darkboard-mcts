@@ -5,7 +5,9 @@ import pytest
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ActionScore
+from darkboard_mcts.mcts import MCTSConfig, search
 from darkboard_mcts.planning import apply_priority_plan
+from darkboard_mcts.search import after_attempt
 
 
 def _position(fen, *actions, **event):
@@ -68,6 +70,91 @@ def test_pawn_try_is_a_diagonal_attempt_even_without_visible_targets():
     scores = _scores(belief)
     scores["e4d5"] = ActionScore("e4d5", -200)
     assert _plan(belief, scores) == belief.legal_actions
+
+
+def test_cincinnati_hint_can_reach_beyond_the_shortlist_without_retrying_a_bad_exchange():
+    view = replace(
+        _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "e5d6", "e5f6", next_turn_has_pawn_capture=True),
+        ruleset="cincinnati",
+    )
+    scores = _scores(view)
+    scores["a1a3"] = ActionScore("a1a3", 500)
+    # Both tries face a reply. For f6 the 144 cp already includes the 40%
+    # acceptance chance. Expected loss is 40 cp and expected refusal cost is 54.
+    scores["e5f6"] = ActionScore(
+        "e5f6", -200, capture_value=144, legal_probability=0.4, legality_penalty=54,
+        exposed_piece_capture_probability=1.0, capture_probability=1.0,
+    )
+    scores["e5d6"] = replace(scores["e5f6"], uci="e5d6", capture_value=40)
+    assert _plan(view, scores) == ("e5f6", "a1a3", "e5d6")
+    costly = {**scores, "e5f6": replace(scores["e5f6"], capture_value=40)}
+    assert _plan(view, costly) == view.legal_actions
+    assert _plan(view, {u: scores[u] for u in ("a1a3", "e5d6")}) == view.legal_actions
+    for ruleset in ("berkeley", "wild16"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+    for message in ({}, {"next_turn_has_pawn_capture": False}):
+        quiet = replace(view, referee_log=({"actor": "opponent", **message},))
+        assert _plan(quiet, scores) == view.legal_actions
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_cincinnati_search_can_capture_while_promoting_on_either_side(color):
+    board = chess.Board("8/5P2/8/8/8/8/7K/R7 w - - 0 1")
+    actions = ("f7f8q", "f7e8q", "f7g8q", "a1a3")
+    if not color:
+        board = board.mirror()
+        actions = ("f2f1q", "f2e1q", "f2g1q", "a8a6")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    pieces = {chess.E8: 0.65, chess.G8: 0.35}
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="cincinnati", ply=35,
+        referee_log=({"actor": "opponent", "next_turn_has_pawn_capture": True},),
+        opponent_king=tuple(float(sq == chess.D6) for sq in squares),
+        opponent_pieces=tuple(pieces.get(sq, 0.0) for sq in squares),
+    )
+    result = search(view, config=MCTSConfig(max_iterations=32))
+    assert result.root.children[actions[0]].visits > result.root.children[actions[1]].visits
+    assert result.actions[0] == actions[1]
+    assert set(result.actions) == set(actions)
+
+
+def test_promotion_priority_compares_reply_cost_and_respects_a_refused_route():
+    view = replace(
+        _position("8/5P2/8/8/8/8/7K/8", "f7f8q", "f7e8q", "f7e8r", next_turn_has_pawn_capture=True),
+        ruleset="cincinnati",
+    )
+    scores = _scores(view)
+    scores["f7f8q"] = ActionScore("f7f8q", 800, exposed_piece_capture_probability=0.5)
+    scores["f7e8q"] = ActionScore(
+        "f7e8q", 100, capture_value=216, legal_probability=0.6, legality_penalty=36,
+        exposed_piece_capture_probability=1.0, capture_probability=1.0,
+    )
+    scores["f7e8r"] = replace(scores["f7e8q"], uci="f7e8r")
+    assert _plan(view, scores) == view.legal_actions
+    for uci in ("f7e8q", "f7e8r"):
+        scores[uci] = replace(scores[uci], exposed_piece_capture_probability=0.0)
+    assert _plan(view, scores)[0] == "f7e8q"
+    retry = after_attempt(view, "f7e8q", {"move_done": False})
+    assert _plan(retry, scores) == ("f7f8q", "f7e8r")
+
+
+def test_cincinnati_hint_preserves_check_evasions_and_other_tactical_priorities():
+    view = replace(
+        _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "g1f1", "e5d6", next_turn_has_pawn_capture=True),
+        ruleset="cincinnati",
+    )
+    scores = _scores(view)
+    scores["e5d6"] = ActionScore("e5d6", -200, capture_value=250, capture_probability=1.0)
+    assert _plan(view, scores)[0] == "e5d6"
+    for change in ({"capture_probability": 0.8}, {"check_probability": 0.8}):
+        forcing = {**scores, "a1a3": replace(scores["a1a3"], **change)}
+        assert _plan(view, forcing) == view.legal_actions
+    message = view.referee_log[0]
+    checked = replace(view, referee_log=({**message, "checks": ["CHECK_KNIGHT"]},))
+    assert _plan(checked, scores)[0] == "g1f1"
+    recapture = replace(view, referee_log=({**message, "capture_square": "a3"},))
+    scores["a1a3"] = replace(scores["a1a3"], capture_probability=0.25)
+    assert _plan(recapture, scores) == view.legal_actions
 
 
 def test_promotion_precedes_formation_goals_and_keeps_search_preference():
