@@ -19,7 +19,7 @@ from darkboard_mcts.outcome_model import PIECE_VALUES
 from darkboard_mcts.outcome_model import estimate_referee_outcome
 from darkboard_mcts.quiescence import QuiescenceWeights
 from darkboard_mcts.quiescence import evaluate_quiescence
-from darkboard_mcts.strategy import TurnMemory, decision_adjustment, turn_memory
+from darkboard_mcts.strategy import TurnMemory, decision_adjustment, extra_retaliation_risk, turn_memory
 
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ class ActionScore:
     checkmating_pressure: float = 0.0
     endgame_urgency: float = 0.0
     decision_adjustment: float = 0.0
+    extra_retaliation_probability: float = 0.0
 
 
 def ranked_action_scores(belief: BeliefState) -> tuple[ActionScore, ...]:
@@ -145,6 +146,10 @@ def _score(belief: BeliefState, board: chess.Board, uci: str, memory: TurnMemory
         * development_factor
     )
     safety_penalty = outcome.exposed_piece_capture_probability * piece_value * weights.safety_penalty_scale
+    extra_risk = extra_retaliation_risk(belief, board, move, piece.piece_type, outcome, memory)
+    # Only the fallback consumes safety_penalty. Search prices the loss in
+    # the conditional reply distribution, where it can explore continuations.
+    safety_penalty += outcome.legal_probability * outcome.recapture_probability * extra_risk * piece_value
     checking_piece_vulnerability = (
         outcome.checking_piece_vulnerability * piece_value * weights.checking_piece_vulnerability_scale
     )
@@ -201,6 +206,7 @@ def _score(belief: BeliefState, board: chess.Board, uci: str, memory: TurnMemory
         checkmating_pressure=metaposition.checkmating_pressure,
         endgame_urgency=endgame_urgency,
         decision_adjustment=adjustment,
+        extra_retaliation_probability=extra_risk,
     )
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug("action_score %s", action_score)

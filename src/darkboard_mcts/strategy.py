@@ -9,7 +9,7 @@ import chess
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evidence import RefereeEvent, check_direction
-from darkboard_mcts.outcome_model import PIECE_VALUES, RefereeOutcomeEstimate
+from darkboard_mcts.outcome_model import FIRST_RECAPTURE, MIN_CONTROL, PIECE_VALUES, RefereeOutcomeEstimate
 
 
 @dataclass
@@ -137,11 +137,44 @@ def _pawn_routes(memory: TurnMemory, belief: BeliefState, board: chess.Board, la
         memory.excluded_pawns.clear()
 
 
+def _defended_after(board: chess.Board, color: chess.Color, move: chess.Move) -> bool:
+    """Moving the queen or rook can uncover support along the same ray."""
+    occupied = board.occupied & ~chess.BB_SQUARES[move.from_square]
+    return bool(board.attackers_mask(color, move.to_square, occupied) & occupied)
+
+
+def extra_retaliation_risk(
+    belief: BeliefState,
+    board: chess.Board,
+    move: chess.Move,
+    piece: int,
+    outcome: RefereeOutcomeEstimate,
+    memory: TurnMemory,
+) -> float:
+    """Additional reply probability conditional on an untyped queen recapture."""
+    control = outcome.exposed_piece_capture_probability
+    if (
+        belief.ruleset != "berkeley"
+        or piece != chess.QUEEN
+        or not outcome.recapture_probability
+        or not memory.last
+        or memory.last.checks
+        or not MIN_CONTROL < control < FIRST_RECAPTURE
+        or round(sum(belief.opponent_pawns) + sum(belief.opponent_pieces), 10) <= 3
+        or _defended_after(board, belief.color, move)
+    ):
+        return 0.0
+    # The marginal maps can miss a pawn's support. Use the first-retaliation
+    # rate for the pawn share and leave the other share at the 2010 control
+    # rate. Berkeley reveals only one capture, so mix before searching replies.
+    pawn_share = outcome.pawn_capture_probability / outcome.recapture_probability
+    return pawn_share * (FIRST_RECAPTURE - control)
+
+
 def _major_safety(belief: BeliefState, board: chess.Board, move: chess.Move, piece: int) -> float:
     """Distinguish an exposed contact check from a protected or distant one."""
     target = move.to_square
-    occupied = board.occupied & ~chess.BB_SQUARES[move.from_square]
-    defended = board.attackers_mask(belief.color, target, occupied) & occupied
+    defended = _defended_after(board, belief.color, move)
     contact = 0.0
     if not defended:
         contact = sum(belief.opponent_king[sq] for sq in chess.scan_forward(chess.BB_KING_ATTACKS[target]))
