@@ -5,9 +5,11 @@
 - When the referee announces a pawn try, consider captures outside the
   usual shortlist before committing to a quiet move. Skip refused routes
   and routes ruled out by the exact count.
-- A private refusal costs time. Use that cost to order the attempts even
-  when each individual route looks unlikely. This can take more retries.
-  See the [model and limits](docs/paper-guide.md#wild-16-pawn-capture-priorities-in-165).
+- Use the cost of a private refusal to order attempts even when every
+  route looks unlikely. This can mean more retries. Each retry adds a
+  one-second wait while at least ten seconds remain on the clock. Below
+  that threshold, the bot skips the wait and keeps its existing search
+  cap and fallback. See the [model and limits](docs/paper-guide.md#wild-16-pawn-capture-priorities-in-165).
 - Keep existing check responses, search values and static fallback.
   No changes to Cincinnati, Berkeley, dependencies, settings or checkpoints.
 
