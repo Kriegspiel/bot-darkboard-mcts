@@ -217,6 +217,9 @@ def _action_node(score: ActionScore, *, typed_captures: bool = True) -> ActionNo
                 continue
             name = kind if not checking else ("check" if kind == "quiet" else kind + "_check")
             value = base + reward + (score.check_reward if checking else 0.0)
+            if name == "quiet":
+                # Wild 16 explicitly prices this risk in the reply distribution.
+                value += score.quiet_pawn_prior
             branches[name] = OwnOutcomeNode(name, probability, value)
     return ActionNode(score.uci, score, branches, value=score.score)
 
@@ -246,6 +249,7 @@ def _expand(node: RootNode, action: ActionNode) -> None:
         if own.name == "illegal":
             continue
         priority = {}
+        pawn_reply = 0.0
         if "capture" in own.name and move.to_square in risks:
             pressure = risks[move.to_square][0]
             priority[move.to_square] = (
@@ -256,13 +260,25 @@ def _expand(node: RootNode, action: ActionNode) -> None:
         elif "check" in own.name:
             total_checks = sum(checkers.values())
             priority = {sq: CHECK_RESPONSE * mass / total_checks for sq, mass in checkers.items() if sq in risks}
+        elif own.name == "quiet" and belief.ruleset == "wild16" and move.to_square in risks:
+            # IJCAI 2007 §3.1 predicts a pawn try against the newly moved man.
+            # Estimate at least one direct route from the conditioned pawn map.
+            sources = chess.BB_PAWN_ATTACKS[belief.color][move.to_square]
+            no_pawn = math.prod(1 - conditioned.opponent_pawns[sq] for sq in chess.scan_forward(sources))
+            pawn_reply = FIRST_RECAPTURE * (1 - no_pawn)
         # Priority targets get their specified rate. If that response fails,
         # the ordinary budget is shared among the remaining exposed men.
-        remaining = 1 - sum(priority.values())
+        remaining = 1 - sum(priority.values()) - pawn_reply
         total = sum(risk[0] for sq, risk in risks.items() if sq not in priority)
         ordinary = remaining * ORDINARY_CAPTURE if total else 0.0
         for victim, (pressure, cost, gain) in risks.items():
             probability = priority[victim] if victim in priority else ordinary * pressure / total
+            if pawn_reply and victim == move.to_square:
+                # The referee reports the same victim for an ordinary capture.
+                # Merge both causes before selecting or backing up a reply.
+                probability += pawn_reply
+                if gain:
+                    gain = exchange_gain(conditioned, after, victim, pressure, pawn_reply=pawn_reply / probability)
             if probability > 0:
                 name = "capture_" + chess.square_name(victim)
                 own.opponent_outcomes[name] = OpponentOutcomeNode(name, probability, -cost, victim, gain)

@@ -98,6 +98,38 @@ The static fallback charges the extra expected loss once, weighted by the
 chance of a legal capture. [Tests](../tests/test_variant_beliefs.py) check
 the arithmetic, the choice of move and the boundaries of the adjustment.
 
+## Wild 16 pawn tries in 1.6.2
+
+In [the 2007 metaposition paper](https://ijcai.org/proceedings/2007/0394.pdf)
+§3.1, Darkboard considers whether the opponent can take the newly moved
+man with a pawn. Wild 16 announces the count of legal pawn tries. Even a
+quiet move can therefore give the opponent a useful clue. Sharing the
+ordinary 10% capture budget across every exposed man understated this risk.
+
+After a quiet, nonchecking move, clear the successful path on the
+temporary occupancy maps. Let `a` and `b` be the remaining pawn probabilities
+on the two squares from which a pawn could take the mover. Use zero for
+an off-board square. Assuming independent origins gives a probability
+`1 − (1 − a)(1 − b)` of at least one route. Multiply by 0.99 to estimate
+a prompt pawn reply. Reusing the 2009 first-retaliation rate here is a
+local precaution. The papers do not specify this rate for quiet pawn
+offers. Hidden pins and competing tries can make the estimate too high.
+This calculation covers direct attacks on the landing square only.
+
+The ordinary 10% capture model operates on the remaining probability.
+An ordinary capture and a pawn try taking the same man lead to a single
+observable reply. The [exchange calculation](../src/darkboard_mcts/quiescence.py)
+weights the first capturer's value by the two contributions. The search
+can explore one continuation without learning the attacker's type. As in
+[the 2010 paper](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+§§5.2–5.3, the leaf integrates the reply probabilities before further
+search. For this quiet branch the explicit exchange replaces the static
+rook or queen pawn-exposure cost. The fallback keeps its existing score.
+
+[Tests](../tests/test_mcts.py) cover both colors, two possible origins,
+a path proved clear by acceptance, recapture value, and the unchanged
+check, capture, Cincinnati and Berkeley response rules.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

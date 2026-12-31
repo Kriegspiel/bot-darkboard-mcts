@@ -171,8 +171,8 @@ def extra_retaliation_risk(
     return pawn_share * (FIRST_RECAPTURE - control)
 
 
-def _major_safety(belief: BeliefState, board: chess.Board, move: chess.Move, piece: int) -> float:
-    """Distinguish an exposed contact check from a protected or distant one."""
+def _major_safety(belief: BeliefState, board: chess.Board, move: chess.Move, piece: int) -> tuple[float, float]:
+    """Separate the cost of king contact from the cost of giving a pawn try."""
     target = move.to_square
     defended = _defended_after(board, belief.color, move)
     contact = 0.0
@@ -182,7 +182,7 @@ def _major_safety(belief: BeliefState, board: chess.Board, move: chess.Move, pie
     # exchange by at most a pawn when we can take that pawn back.
     pawns = sum(belief.opponent_pawns[sq] for sq in chess.scan_forward(chess.BB_PAWN_ATTACKS[belief.color][target]))
     cost = PIECE_VALUES[piece]
-    return cost * 0.65 * contact + (cost - (100 if defended else 0)) * 0.38 * min(1.0, pawns)
+    return cost * 0.65 * contact, (cost - (100 if defended else 0)) * 0.38 * min(1.0, pawns)
 
 
 def decision_adjustment(
@@ -192,8 +192,8 @@ def decision_adjustment(
     piece: int,
     outcome: RefereeOutcomeEstimate,
     memory: TurnMemory,
-) -> float:
-    """Centipawn adjustment per decision, including costs paid on rejection."""
+) -> tuple[float, float]:
+    """Return the decision adjustment and the pawn exposure cost included in it."""
     uci = move.uci()
     route = uci[:4]
     last = memory.last
@@ -201,12 +201,13 @@ def decision_adjustment(
     source, target = move.from_square, move.to_square
     recapture = last is not None and target == last.capture_square and outcome.recapture_probability > 0
     if route in memory.failed or route in memory.excluded_pawns:
-        return -5000.0
+        return -5000.0, 0.0
     if piece == chess.PAWN and abs(target - source) == 16 and not checking:
         if chess.Move(source, (source + target) // 2).uci() in memory.failed:
-            return -5000.0
+            return -5000.0, 0.0
 
     bonus = 0.0
+    pawn_cost = 0.0
     if recapture:
         # The fallback already has a recapture term. In tree search the
         # response branch separately prices an exchange on this square.
@@ -243,7 +244,8 @@ def decision_adjustment(
             # An announced recapture can lead the opponent straight to
             # the queen, especially with a Cincinnati pawn hint.
             bonus -= 440 * outcome.recapture_probability * outcome.legal_probability
-        bonus -= outcome.legal_probability * _major_safety(belief, board, move, piece)
+        contact_cost, pawn_cost = _major_safety(belief, board, move, piece)
+        bonus -= outcome.legal_probability * (contact_cost + pawn_cost)
     if piece == chess.KING:
         # The same view and check direction can recur in a forced shuttle.
         # Require three successes to avoid reacting to brief repeats.
@@ -268,4 +270,4 @@ def decision_adjustment(
                     mass * (chess.square_distance(source, sq) - chess.square_distance(target, sq))
                     for sq, mass in enumerate(belief.opponent_king)
                 )
-    return bonus
+    return bonus, outcome.legal_probability * pawn_cost
