@@ -310,6 +310,44 @@ exposed rooks. [Planner tests](../tests/test_planning.py) compare
 both colors with independent legal replies and exercise the score,
 referee and deadline boundaries.
 
+## Cincinnati contact checks in 1.6.9
+
+[Favini’s dissertation, §§4.5.2 and 4.5.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+describes king confinement and the search for kings without escapes in
+sparse endings. [Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give immediate tactical goals priority over longer plans. The following
+Cincinnati rule is a local extension to positions with other men still
+on the board.
+
+Consider two checks by the same queen or rook. A check from the square
+next to the enemy king leaves no room to interpose. A friendly defender
+also prevents the king from taking the checker, provided its line is clear.
+For example, with White’s king on c6 and queen on b6, and the opposing
+king on a8, Qa6+ leaves b8 open. Qb7+ covers b8 and a7, and the king on
+c6 protects b7. Another enemy piece may still be able to take the queen.
+
+The [planner](../src/darkboard_mcts/planning.py) uses only visited moves
+when the leading check has less than a 50% estimated chance of capture.
+Both checks need at least a 50% check estimate. One enemy king square must
+hold more than half the king probability. Keep the original move if it
+already covers that king’s escapes. Otherwise, prefer the first direct
+contact check in search order with at least 50% estimated legality that
+passes the [escape and safety tests](#wild-16-mating-nets-in-168) for a
+majority of the king probability.
+
+Usually this choice must be among the first three candidates within
+25 centipawns of the best backed score. If our king itself protects
+the contact square, a hidden man cannot block that support, so a
+searched check outside this shortlist can qualify. The thresholds and
+this exception are local assumptions. A wrong king estimate, hidden
+defender or blocked route can still cost material or a public refusal.
+
+[Tests](../tests/test_planning.py) check both colors against independent
+legal boards, preserve tactical responses and retry order, and exercise
+the king-supported exception in search. Check evasions, pawn notices,
+promotion and recapture priorities, the confirmed lone-king solver and
+the static fallback keep their existing behavior.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
