@@ -190,6 +190,32 @@ the search values and the fallback intact.
 and the ruleset boundary. [Referee tests](../tests/test_variant_beliefs.py)
 exercise both colors from synthetic openings.
 
+## Wild 16 pawn capture priorities in 1.6.5
+
+[Ciancarini and Gasparro (2012), §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+use an announced pawn try to identify a short-term goal before comparing
+formations. In Wild 16 a positive count guarantees a legal pawn capture.
+When many diagonals are possible, each can look improbable enough to fall
+outside the 25-centipawn shortlist. The [planner](../src/darkboard_mcts/planning.py)
+now considers scored pawn tries across the full search order.
+
+The route comparison is a local adaptation. Use the same capture,
+check, refusal and exposure estimates as in the Cincinnati planner.
+A refusal in Wild 16 is private and leaves the player on move. When
+choosing between a quiet move and an announced pawn capture, use the
+refusal cost to rank the routes even if all estimates are negative.
+This can spend more time on retries and can leave another piece exposed.
+Cincinnati still requires a positive estimate because its refusals are public.
+
+Check evasions come first. Keep an existing likely capture, recapture
+or check. A capturing promotion can replace a straight promotion only
+if its tactical estimate is positive and higher. Skip refused routes,
+including other promotion choices on the same diagonal, and targets
+excluded by the [count deductions](#local-extensions-in-150).
+After a refusal, search again from the updated player view.
+[Tests](../tests/test_planning.py) cover both colors, private retries,
+shared targets and the distinction between count and yes/no hints.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

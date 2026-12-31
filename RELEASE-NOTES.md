@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.5 — Wild 16 pawn capture priorities
+
+- When the referee announces a pawn try, consider captures outside the
+  usual shortlist before committing to a quiet move. Skip refused routes
+  and routes ruled out by the exact count.
+- Use the cost of a private refusal to order attempts even when every
+  route looks unlikely. This can mean more retries. Each retry adds a
+  one-second wait while at least ten seconds remain on the clock. Below
+  that threshold, the bot skips the wait and keeps its existing search
+  cap and fallback. See the [model and limits](docs/paper-guide.md#wild-16-pawn-capture-priorities-in-165).
+- Keep existing check responses, search values and static fallback.
+  No changes to Cincinnati, Berkeley, dependencies, settings or checkpoints.
+
 ## 1.6.4 — Berkeley promotion captures
 
 - Before a planned straight queen promotion, try one diagonal with the
