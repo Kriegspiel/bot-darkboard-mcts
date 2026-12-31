@@ -80,13 +80,14 @@ def test_cincinnati_yes_does_not_rule_out_two_pawns_attacking_one_square():
     assert ranked_action_scores(two)[0].legal_probability == 1
 
 
-def test_cincinnati_real_referee_opening_conditions_only_reachable_targets():
+@pytest.mark.parametrize("reply", ["d7d5", "f7f5"])
+def test_cincinnati_real_referee_opening_uses_the_hint_until_a_capture_succeeds(reply):
     game = KriegspielGame(ruleset="cincinnati")
     opening = _view("cincinnati", men=16, ply=1, your_fen="8/8/8/8/8/8/PPPPPPPP/RNBQKBNR w KQ - 0 1")
     white = game.ask_for(KriegspielMove(QuestionAnnouncement.COMMON, chess.Move.from_uci("e2e4")))
     assert white.next_turn_has_pawn_capture is False
     moved = after_attempt(opening, "e2e4", {"move_done": True, "next_turn_has_pawn_capture": False})
-    black = game.ask_for(KriegspielMove(QuestionAnnouncement.COMMON, chess.Move.from_uci("d7d5")))
+    black = game.ask_for(KriegspielMove(QuestionAnnouncement.COMMON, chess.Move.from_uci(reply)))
     assert black.next_turn_has_pawn_capture is True and black.next_turn_pawn_tries is None
     view = _view(
         "cincinnati",
@@ -105,6 +106,24 @@ def test_cincinnati_real_referee_opening_conditions_only_reachable_targets():
     assert conditioned.opponent_pieces[chess.D5] == 0
     assert conditioned.opponent_pawns[chess.B3] == conditioned.opponent_pieces[chess.B3] == 0
     assert not _memory(conditioned).forced_pawns
+
+    # Both replies give White the same observation. The first try can be
+    # refused, in which case the original announcement still holds.
+    remaining = {"e4d5", "e4f5"}
+    while remaining:
+        result = search(conditioned, config=MCTSConfig(max_iterations=64))
+        attempt = result.actions[0]
+        assert attempt in remaining
+        remaining.remove(attempt)
+        answer = game.ask_for(KriegspielMove(QuestionAnnouncement.COMMON, chess.Move.from_uci(attempt)))
+        if answer.move_done:
+            assert attempt[2:] == reply[2:]
+            assert answer.capture_at_square == chess.parse_square(reply[2:])
+            break
+        conditioned = after_attempt(conditioned, attempt, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
+        assert last_opponent_move(conditioned).has_pawn_capture is True
+    else:
+        pytest.fail("Both plausible captures were refused")
 
 
 def test_cincinnati_negative_differs_from_a_missing_berkeley_signal():

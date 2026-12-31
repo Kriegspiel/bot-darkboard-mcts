@@ -201,16 +201,10 @@ def _pawn_priority(
         return tactical + score.legal_probability * (promotion - exposure)
 
     memory = turn_memory(belief, board, referee_events(belief), event)
-    if lead.promotion:
-        # Preserve a straight promotion unless a capturing promotion looks better.
-        best = max(0.0, gain(lead, top))
-    elif event.pawn_tries:
-        # Wild 16 refusals are private. A successful diagonal takes at
-        # least a pawn before any reply. Use refusal cost to order routes
-        # without vetoing all of them when each looks unlikely on its own.
-        best = float("-inf")
-    else:
-        best = 0.0
+    # A positive hint guarantees a legal pawn capture somewhere. Charge
+    # refusal cost when comparing routes, even when each one looks unlikely
+    # in isolation. Keep the higher bar for displacing a straight promotion.
+    best = max(0.0, gain(lead, top)) if lead.promotion else float("-inf")
     choice = None
     for uci, move in moves.items():
         if (
@@ -218,7 +212,7 @@ def _pawn_priority(
             or scores[uci].legal_probability <= 0
             or uci[:4] in memory.failed
             or uci[:4] in memory.excluded_pawns
-            or (event.pawn_tries and scores[uci].capture_probability <= 0)
+            or scores[uci].capture_probability <= 0
             or board.piece_type_at(move.from_square) != chess.PAWN
             or chess.square_file(move.from_square) == chess.square_file(move.to_square)
             or (lead.promotion and not move.promotion)

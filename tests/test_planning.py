@@ -96,8 +96,11 @@ def test_wild16_count_reaches_beyond_the_shortlist_on_either_side(color):
     assert set(result.actions) == set(actions)
 
 
-def test_wild16_private_probes_keep_the_hint_when_every_route_has_a_refusal_cost():
-    view = _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "e5d6", "e5f6", next_turn_pawn_tries=1)
+@pytest.mark.parametrize(
+    ("ruleset", "hint"), [("wild16", {"next_turn_pawn_tries": 1}), ("cincinnati", {"next_turn_has_pawn_capture": True})]
+)
+def test_pawn_hint_survives_a_refusal_when_every_route_has_a_negative_estimate(ruleset, hint):
+    view = replace(_position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "e5d6", "e5f6", **hint), ruleset=ruleset)
     scores = _scores(view)
     # Both tries have negative estimates. The existing 90 cp refusal cost
     # favors the second route even though its expected capture is smaller.
@@ -111,12 +114,10 @@ def test_wild16_private_probes_keep_the_hint_when_every_route_has_a_refusal_cost
     assert _plan(view, scores) == ("e5f6", "a1a3", "e5d6")
     retry = after_attempt(view, "e5f6", {"move_done": False})
     assert _plan(retry, scores) == ("e5d6", "a1a3")
-    zero = replace(view, referee_log=({"actor": "opponent", "next_turn_pawn_tries": 0},))
-    assert _plan(zero, scores) == view.legal_actions
-    public = replace(
-        view, ruleset="cincinnati", referee_log=({"actor": "opponent", "next_turn_has_pawn_capture": True},),
+    zero = replace(
+        view, referee_log=({"actor": "opponent", "next_turn_pawn_tries": 0, "next_turn_has_pawn_capture": False},)
     )
-    assert _plan(public, scores) == view.legal_actions
+    assert _plan(zero, scores) == view.legal_actions
 
 
 def test_wild16_skips_routes_ruled_out_by_the_count_or_a_refused_promotion():
@@ -138,7 +139,7 @@ def test_wild16_skips_routes_ruled_out_by_the_count_or_a_refused_promotion():
     assert _plan(retry, scores) == retry.legal_actions
 
 
-def test_cincinnati_hint_can_reach_beyond_the_shortlist_without_retrying_a_bad_exchange():
+def test_cincinnati_hint_orders_scored_captures_beyond_the_shortlist_and_keeps_ties_stable():
     view = replace(
         _position("8/8/8/4P3/8/8/8/R5K1", "a1a3", "e5d6", "e5f6", next_turn_has_pawn_capture=True),
         ruleset="cincinnati",
@@ -154,8 +155,12 @@ def test_cincinnati_hint_can_reach_beyond_the_shortlist_without_retrying_a_bad_e
     scores["e5d6"] = replace(scores["e5f6"], uci="e5d6", capture_value=40)
     assert _plan(view, scores) == ("e5f6", "a1a3", "e5d6")
     costly = {**scores, "e5f6": replace(scores["e5f6"], capture_value=40)}
-    assert _plan(view, costly) == view.legal_actions
-    assert _plan(view, {u: scores[u] for u in ("a1a3", "e5d6")}) == view.legal_actions
+    assert _plan(view, costly) == ("e5d6", "a1a3", "e5f6")
+    partial = {u: scores[u] for u in ("a1a3", "e5d6")}
+    assert _plan(view, partial)[0] == "e5d6"
+    for probability in ("legal_probability", "capture_probability"):
+        impossible = replace(partial["e5d6"], **{probability: 0})
+        assert _plan(view, {**partial, "e5d6": impossible}) == view.legal_actions
     for ruleset in ("berkeley", "wild16"):
         assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
     for message in ({}, {"next_turn_has_pawn_capture": False}):
