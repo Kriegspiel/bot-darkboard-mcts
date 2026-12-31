@@ -32,7 +32,7 @@ def _controlled(board: chess.Board) -> int:
 
 
 def _check(board: chess.Board, target: int) -> tuple[str, ...]:
-    """Wild 16 check directions, measured from the checked king."""
+    """Check directions, measured from the checked king."""
     return tuple(
         sorted(
             check_direction(source, target) for source in chess.scan_forward(board.attackers_mask(board.turn, target))
@@ -77,9 +77,11 @@ def _reference_board(belief: BeliefState, board: chess.Board) -> tuple[int, Coun
             break
         if not event.ours:
             # A king alone cannot give check.
-            if event.move_done and event.checks:
+            if not event.move_done:  # A public rejection does not advance the king.
+                continue
+            if event.checks:
                 return 0, repeated
-            if not event.move_done or awaiting_ours:
+            if awaiting_ours:
                 break
             if event.capture_square is not None:
                 seed = chess.BB_SQUARES[event.capture_square]
@@ -304,14 +306,28 @@ def rank_king_endgame(
         kings, repeated = _reference_board(belief, board)
         if not kings:
             return None
-        moves = tuple(chess.Move.from_uci(uci) for uci in actions)
-        if any(not board.is_pseudo_legal(m) or board.is_castling(m) for m in moves):
+        candidates = {}
+        for uci in actions:
+            move = chess.Move.from_uci(uci)
+            if (
+                belief.ruleset == "berkeley"
+                and board.piece_type_at(move.from_square) == chess.PAWN
+                and chess.BB_PAWN_ATTACKS[belief.color][move.from_square] & chess.BB_SQUARES[move.to_square]
+            ):
+                # Berkeley always offers blind diagonal tries. A lone king
+                # is never a legal pawn victim, so keep those attempts last.
+                continue
+            if not board.is_pseudo_legal(move) or board.is_castling(move):
+                return None
+            candidates[uci] = move
+        if not candidates:
             return None
+        moves = tuple(candidates.values())
 
         # The caller feeds each rejection into the next decision. Here the
         # rejected branch only informs the score of the current attempt.
         scores = {}
-        for uci, move in zip(actions, moves):
+        for uci, move in candidates.items():
             if deadline is not None and time.monotonic() >= deadline:
                 return None
             scores[uci] = _score_attempt(board, kings, move, repeated[uci], moves, deadline)
@@ -319,4 +335,4 @@ def rank_king_endgame(
         return None
     if deadline is not None and time.monotonic() >= deadline:
         return None
-    return tuple(sorted(actions, key=scores.__getitem__))
+    return tuple(sorted(candidates, key=scores.__getitem__)) + tuple(uci for uci in actions if uci not in candidates)

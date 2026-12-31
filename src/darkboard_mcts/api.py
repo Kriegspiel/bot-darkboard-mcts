@@ -16,8 +16,7 @@ from typing import Any
 import requests
 
 from darkboard_mcts.checkpoints import CheckpointStore
-from darkboard_mcts.belief import BeliefState
-from darkboard_mcts.belief import WILD16_RULESET
+from darkboard_mcts.belief import SUPPORTED_RULESETS, WILD16_RULESET, BeliefState
 from darkboard_mcts.evidence import restore_belief_snapshot
 from darkboard_mcts.mcts import MCTSConfig
 from darkboard_mcts.search import after_attempt, ranked_actions
@@ -32,7 +31,9 @@ DEFAULT_TIMEOUT_SECONDS = 20
 BOT_JOIN_COOLDOWN_SECONDS = 60
 FAILED_MOVE_RETRY_DELAY_SECONDS = 1
 DEFAULT_ACTIVE_GAME_DISCOVERY_LIMIT = 100
-SUPPORTED_RULE_VARIANTS = (WILD16_RULESET,)
+SUPPORTED_RULE_VARIANTS = SUPPORTED_RULESETS
+LEGACY_DESCRIPTION = "Darkboard-inspired Wild 16 bot runtime."
+DEFAULT_DESCRIPTION = "Local Monte Carlo tree search for Wild 16, Cincinnati and Berkeley."
 BOTPLAY_CONFIG_MIGRATION = "darkboard_botplay_config_20260518"
 BOT_JOIN_PROBABILITY_CONFIG_MIGRATION = "darkboard_join_probability_20260518"
 BOTPLAY_CONFIG_DEFAULTS = {
@@ -296,13 +297,19 @@ def apply_join_probability_config_migration(env_path: str | Path | None = None) 
 
 
 def supported_rule_variants() -> list[str]:
-    raw = os.environ.get("KRIEGSPIEL_SUPPORTED_RULE_VARIANTS", WILD16_RULESET)
+    raw = os.environ.get("KRIEGSPIEL_SUPPORTED_RULE_VARIANTS", ",".join(SUPPORTED_RULE_VARIANTS))
     variants: list[str] = []
     for item in raw.split(","):
         value = item.strip()
         if value in SUPPORTED_RULE_VARIANTS and value not in variants:
             variants.append(value)
     return variants or [WILD16_RULESET]
+
+
+def bot_description() -> str:
+    # Older installations copied the Wild 16 template into their .env.
+    description = os.environ.get("KRIEGSPIEL_BOT_DESCRIPTION", DEFAULT_DESCRIPTION)
+    return DEFAULT_DESCRIPTION if description == LEGACY_DESCRIPTION else description
 
 
 def register_bot() -> None:
@@ -312,10 +319,7 @@ def register_bot() -> None:
             "username": os.environ.get("KRIEGSPIEL_BOT_USERNAME", "darkboardmcts"),
             "display_name": os.environ.get("KRIEGSPIEL_BOT_DISPLAY_NAME", "Darkboard MCTS"),
             "owner_email": os.environ["KRIEGSPIEL_BOT_OWNER_EMAIL"],
-            "description": os.environ.get(
-                "KRIEGSPIEL_BOT_DESCRIPTION",
-                "Darkboard-inspired Wild 16 bot runtime.",
-            ),
+            "description": bot_description(),
             "listed": bool_env("KRIEGSPIEL_BOT_LISTED", True),
             "supported_rule_variants": supported_rule_variants(),
         },
@@ -370,7 +374,7 @@ def auto_create_enabled() -> bool:
 
 def create_payload() -> dict[str, str]:
     return {
-        "rule_variant": WILD16_RULESET,
+        "rule_variant": random.choice(supported_rule_variants()),
         "play_as": os.environ.get("KRIEGSPIEL_AUTO_CREATE_PLAY_AS", "random").strip() or "random",
         "time_control": "rapid",
         "opponent_type": "human",
@@ -392,8 +396,9 @@ def maybe_create_lobby_game(games: list[dict[str, Any]]) -> bool:
     open_games = get_json("/game/open").get("games", [])
     if not isinstance(open_games, list) or has_own_waiting_game(open_games):
         return False
-    created = post_json("/game/create", create_payload())
-    logger.info("created Wild 16 lobby game %s (%s)", created.get("game_id"), created.get("game_code"))
+    payload = create_payload()
+    created = post_json("/game/create", payload)
+    logger.info("created %s lobby game %s (%s)", payload["rule_variant"], created.get("game_id"), created.get("game_code"))
     return True
 
 
@@ -401,8 +406,9 @@ def open_bot_lobby_candidates(open_games: list[dict[str, Any]], *, profile_looku
     profile_lookup = profile_lookup or get_public_user
     own_username = bot_username()
     candidates: list[dict[str, Any]] = []
+    variants = supported_rule_variants()
     for game in open_games:
-        if str(game.get("rule_variant") or "").strip() != WILD16_RULESET:
+        if str(game.get("rule_variant") or "").strip() not in variants:
             continue
         creator_username = str(game.get("created_by") or "").strip()
         if not creator_username or creator_username.lower() == own_username:
@@ -456,7 +462,7 @@ def maybe_join_bot_lobby_game(games: list[dict[str, Any]]) -> bool:
     if not game_code:
         return False
     joined = post_json(f"/game/join/{game_code}")
-    logger.info("joined Wild 16 bot lobby game %s (%s)", joined.get("game_id"), joined.get("game_code"))
+    logger.info("joined %s bot lobby game %s (%s)", game_ruleset(candidate), joined.get("game_id"), joined.get("game_code"))
     return True
 
 
@@ -522,10 +528,14 @@ def maybe_play_game(game: dict[str, Any] | str) -> bool:
     else:
         ref = game_ref(game)
         ruleset = game_ruleset(game)
-    if not ref or ruleset != WILD16_RULESET:
+    if not ref or ruleset not in SUPPORTED_RULE_VARIANTS:
         return False
 
     state = get_json(f"/game/{ref}/state")
+    if state.get("rule_variant"):
+        ruleset = game_ruleset(state)
+        if ruleset not in SUPPORTED_RULE_VARIANTS:
+            return False
     if state.get("state") != "active" or state.get("turn") != state.get("your_color"):
         return False
     if "move" not in (state.get("possible_actions") if isinstance(state.get("possible_actions"), list) else []):
@@ -572,8 +582,10 @@ def http_status_code(exc: requests.RequestException) -> int | None:
 
 
 class GameRunner:
-    def __init__(self, game_ref: str, *, poll_seconds: float) -> None:
+    def __init__(self, game_ref: str, *, poll_seconds: float, ruleset: str = WILD16_RULESET) -> None:
         self.game_ref = game_ref
+        # The state endpoint omits the variant. Retain it from active-game discovery.
+        self.ruleset = ruleset
         self.poll_seconds = max(0.5, float(poll_seconds))
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, name=f"darkboard-mcts-game-{game_ref}", daemon=True)
@@ -623,7 +635,7 @@ class GameRunner:
 
                 if state.get("turn") == state.get("your_color"):
                     try:
-                        maybe_play_game(self.game_ref)
+                        maybe_play_game({"game_id": self.game_ref, "rule_variant": self.ruleset})
                     except requests.RequestException as exc:
                         status_code = http_status_code(exc)
                         if status_code in {400, 403, 404, 409}:
@@ -640,7 +652,7 @@ class GameRunner:
 class GameRunnerScheduler:
     def __init__(self, *, poll_seconds: float, runner_factory: Any | None = None) -> None:
         self.poll_seconds = poll_seconds
-        self.runner_factory = runner_factory or (lambda ref: GameRunner(ref, poll_seconds=poll_seconds))
+        self.runner_factory = runner_factory or GameRunner
         self.runners: dict[str, Any] = {}
         self.spectators_synced: set[str] = set()
 
@@ -651,6 +663,10 @@ class GameRunnerScheduler:
     def reconcile(self, games: list[dict[str, Any]]) -> None:
         active_ids: set[str] = set()
         for game in active_games(games):
+            # A narrower lobby allowlist must not strand games already assigned.
+            ruleset = game_ruleset(game)
+            if ruleset not in SUPPORTED_RULE_VARIANTS:
+                continue
             ref = self.game_id_for(game)
             if not ref:
                 continue
@@ -660,7 +676,7 @@ class GameRunnerScheduler:
                 continue
             if runner is not None:
                 runner.join(timeout=0)
-            runner = self.runner_factory(ref)
+            runner = self.runner_factory(ref, poll_seconds=self.poll_seconds, ruleset=ruleset)
             self.runners[ref] = runner
             runner.start()
 
@@ -698,6 +714,18 @@ class GameRunnerScheduler:
         self.runners.clear()
 
 
+def sync_bot_profile() -> dict[str, Any]:
+    profile = post_json(
+        "/bots/profile",
+        {"follow_human_spectators": True, "supported_rule_variants": supported_rule_variants()},
+    )
+    # Existing accounts can have owner-written descriptions. Only migrate
+    # the exact legacy template returned by the authenticated endpoint.
+    if profile.get("description") == LEGACY_DESCRIPTION:
+        return post_json("/bots/profile", {"description": bot_description()})
+    return profile
+
+
 def run_loop(poll_seconds: float) -> None:
     discovery_limit = active_game_discovery_limit()
     logger.info("active-game discovery limit configured: max=%s", discovery_limit)
@@ -708,10 +736,11 @@ def run_loop(poll_seconds: float) -> None:
             try:
                 if not synced:
                     try:
-                        post_json("/bots/profile", {"follow_human_spectators": True})
+                        profile = sync_bot_profile()
+                        logger.info("synced bot profile: %s", profile.get("supported_rule_variants"))
                         synced = True
                     except requests.RequestException as exc:
-                        logger.warning("spectator preference sync failed: %s", exc)
+                        logger.warning("bot profile sync failed: %s", exc)
                 mine = get_json(f"/game/mine/active?limit={discovery_limit}")
                 games = mine.get("games", [])
                 if not isinstance(games, list):
@@ -728,7 +757,7 @@ def run_loop(poll_seconds: float) -> None:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the Darkboard-inspired Wild 16 bot.")
+    parser = argparse.ArgumentParser(description="Run the Darkboard-inspired Kriegspiel bot.")
     parser.add_argument(
         "--env-file",
         default=os.environ.get("DARKBOARD_MCTS_ENV_PATH", str(DEFAULT_ENV_PATH)),

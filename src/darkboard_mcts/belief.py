@@ -11,6 +11,7 @@ from darkboard_mcts.priors import opponent_priors
 
 
 WILD16_RULESET = "wild16"
+SUPPORTED_RULESETS = (WILD16_RULESET, "cincinnati", "berkeley")
 
 
 @dataclass(frozen=True)
@@ -40,8 +41,8 @@ class BeliefState:
     opponent_pieces: tuple[float, ...] = field(default_factory=lambda: (0.0,) * 64)
 
     def __post_init__(self) -> None:
-        if self.ruleset != WILD16_RULESET:
-            raise ValueError(f"only {WILD16_RULESET!r} is supported by this bot")
+        if self.ruleset not in SUPPORTED_RULESETS:
+            raise ValueError(f"unsupported ruleset {self.ruleset!r}")
         if len(self.opponent_king) != 64:
             raise ValueError("opponent_king must contain 64 probabilities")
         if len(self.opponent_pawns) != 64:
@@ -71,7 +72,9 @@ class BeliefState:
         referee_turns = state.get("referee_turns") if isinstance(state.get("referee_turns"), list) else []
         visible_fen = str(state.get("your_fen") or state.get("visible_fen") or "")
         ply = int(state.get("ply") or state.get("move_number") or 1)
+        ruleset = str(ruleset or state.get("rule_variant") or WILD16_RULESET)
         priors = opponent_priors(
+            ruleset=ruleset,
             visible_fen=visible_fen,
             color=color,
             material_summary=material_summary,
@@ -81,7 +84,7 @@ class BeliefState:
             color=color,
             visible_fen=visible_fen,
             legal_actions=legal_actions,
-            ruleset=str(ruleset or state.get("rule_variant") or WILD16_RULESET),
+            ruleset=ruleset,
             ply=ply,
             game_id=str(state.get("game_id") or ""),
             game_state=str(state.get("state") or ""),

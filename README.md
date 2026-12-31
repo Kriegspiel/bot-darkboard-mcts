@@ -1,24 +1,39 @@
 # bot-darkboard-mcts
 
-This Wild 16 bot reconstructs the published work of Paolo Ciancarini,
+This local Kriegspiel bot builds on the published work of Paolo Ciancarini,
 Gian Piero Favini and Andrea Gasparro. It plays through the Kriegspiel API
 using its own pieces, public material counts, referee announcements and
-private replies to its attempts. The server adjudicates every move.
+replies to its attempts. The server adjudicates every move. All move
+selection runs locally without an LLM.
 
 [Paper and implementation guide](docs/paper-guide.md) ·
 [Companion review](https://kriegspiel.org/blog/darkboard-kriegspiel-engine-review/)
 
-## Target ruleset
+## Rulesets
 
-The bot plays `wild16`, the Internet Chess Club / ICGA
-Computer Olympiad ruleset used by Darkboard in the public papers:
+Both search and checkpoint recovery use only the player's own position,
+offered attempts and referee evidence. The worker retains the ruleset from
+active-game discovery because the move-state response can omit it.
 
-- players see only their own pieces
-- opponent illegal attempts are private
-- captures announce the square and whether the captured man was a pawn or piece
-- checks announce rank, file, long diagonal, short diagonal, knight, or double
-- the next player receives a counted pawn-try announcement
-- there is no Berkeley-style `Any?` question
+| Ruleset | Capture call | Pawn information | Opponent's refused attempts |
+| --- | --- | --- | --- |
+| Wild 16 (`wild16`) | Square and pawn or piece | Exact number of routes | Private |
+| Cincinnati (`cincinnati`) | Square and pawn or piece | At least one or none | Public, coordinates hidden |
+| Berkeley (`berkeley`) | Square only | None | Public, coordinates hidden |
+
+A refusal leaves the turn with the same player. A positive Cincinnati call
+can cover multiple captures. Berkeley + Any (`berkeley_any`) is separate
+and unsupported. Set `KRIEGSPIEL_SUPPORTED_RULE_VARIANTS` to a comma-separated
+subset to limit new listings and lobby activity. With the variable unset,
+the worker advertises all three at startup. Previously assigned games on
+any of the three rulesets can still finish.
+
+In Cincinnati, the bot estimates the probability of at least one reachable
+capture and revises the remaining targets after a refusal. Berkeley starts
+with the initial pawn fraction of 8/15 among non-kings and updates its
+estimate as evidence arrives. Its search combines capture branches that
+produce identical announcements. The bundled historical priors and archive
+benchmark tools remain specific to Wild 16.
 
 ## How the bot chooses a move
 
@@ -44,11 +59,10 @@ only. See [benchmarking](docs/benchmarking.md) for reproducibility and coverage.
 
 The runtime is intentionally conservative:
 
-- supports only `wild16`
 - registers listed by default
 - defaults to one active game
 - runs one bot process with one lightweight runner thread per active game
-- auto-creates one open Wild 16 lobby game when below the active-game cap
+- chooses one enabled ruleset at random for its open game below the active-game cap
 - samples compatible bot-vs-bot lobby joins at most once per minute with 10% probability
 - submits only public API move attempts and never receives hidden-board data
 - stores its own per-game belief matrices and referee-log cursor under `.bot-state.json.games/`
@@ -64,6 +78,18 @@ The runtime is intentionally conservative:
   `DARKBOARD_PRIORS_PATH`
 - does not learn continuously in production and does not model individual
   opponents
+
+For local paired matches on any of the three rulesets, install the
+`bot-stockfish` arena extra in the sibling checkout and run from there.
+
+```bash
+python scripts/arena.py --ruleset berkeley --candidate darkboard --opponent simple \
+  --darkboard-root ../bot-darkboard-mcts --darkboard-seconds 1 --runtime-seeds --pairs 4
+```
+
+The `simple` baseline uses the move policy from a local `bot-simple-heuristics`
+checkout. The referee runs separately and only projects the player's view.
+The arena measures local computation and omits service polling and live clocks.
 
 MCTS runtime controls:
 

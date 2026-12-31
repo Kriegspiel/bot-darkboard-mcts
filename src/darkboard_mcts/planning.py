@@ -74,7 +74,7 @@ def apply_priority_plan(
             and (scores[uci].capture_probability > 0 or not belief.observed_referee_log_size)
             and (not pawn or diagonal)
         )
-        pawn_try = event and event.pawn_tries and pawn and diagonal
+        pawn_try = event and event.minimum_pawn_tries and pawn and diagonal
         if move.promotion or recapture or pawn_try:
             if deadline is not None and time.monotonic() >= deadline:
                 return actions

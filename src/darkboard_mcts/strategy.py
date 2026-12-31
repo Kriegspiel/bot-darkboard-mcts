@@ -88,10 +88,10 @@ def turn_memory(
         memory.reversible += 1
         if cursor.occupied == board.occupied and cursor.board_fen() == board.board_fen():
             memory.repeated[event.uci] += 1
-            if piece.piece_type == chess.KING and last and last.checks and not last.pawn_tries:
+            if piece.piece_type == chess.KING and last and last.checks and not last.minimum_pawn_tries:
                 evasion = event.uci
 
-    if last and last.pawn_tries:
+    if last and last.minimum_pawn_tries:
         _pawn_routes(memory, belief, board, last)
     return memory
 
@@ -128,9 +128,11 @@ def _pawn_routes(memory: TurnMemory, belief: BeliefState, board: chess.Board, la
             if not ray or chess.between(king, other) & board.occupied or ray & chess.BB_SQUARES[target]:
                 memory.excluded_pawns.add(route)
     possible = routes - memory.excluded_pawns
-    if len(possible) == last.pawn_tries:
+    # A Cincinnati "yes" forces a route only once all alternatives fail.
+    # It cannot rule out either of two pawns attacking the same target.
+    if len(possible) == last.minimum_pawn_tries:
         memory.forced_pawns = possible
-    elif len(possible) < last.pawn_tries:
+    elif last.pawn_tries is not None and len(possible) < last.pawn_tries:
         # Incomplete or inconsistent history cannot justify a deduction.
         memory.excluded_pawns.clear()
 
@@ -189,7 +191,7 @@ def decision_adjustment(
     if (
         piece == chess.PAWN
         and last
-        and last.pawn_tries
+        and last.minimum_pawn_tries
         and memory.previous
         and memory.previous.to_square == source
         and chess.square_file(source) != chess.square_file(target)
@@ -197,6 +199,17 @@ def decision_adjustment(
         # This pawn only just gained access to the two new diagonals.
         bonus += 80
     if piece in (chess.QUEEN, chess.ROOK):
+        if (
+            belief.ruleset == "cincinnati"
+            and piece == chess.QUEEN
+            and recapture
+            and not checking
+            and sum(belief.opponent_pawns) + sum(belief.opponent_pieces) > 3
+            and not (board.attackers_mask(belief.color, target) & ~chess.BB_SQUARES[source])
+        ):
+            # An announced recapture can lead the opponent straight to
+            # the queen, especially with a Cincinnati pawn hint.
+            bonus -= 440 * outcome.recapture_probability * outcome.legal_probability
         bonus -= outcome.legal_probability * _major_safety(belief, board, move, piece)
     if piece == chess.KING:
         # The same view and check direction can recur in a forced shuttle.

@@ -1,5 +1,19 @@
 # Release Notes
 
+## 1.6.0 — Cincinnati and Berkeley
+
+- Register and synchronize the three supported rulesets, select compatible
+  lobbies and keep the discovered ruleset through retries and restarts.
+- Model Cincinnati's yes/no pawn signal across possible targets. Keep the
+  signal after a refusal without assuming only one capture exists.
+- Carry fractional material estimates in Berkeley, merge indistinguishable
+  capture branches in MCTS and preserve lone-king play when blind pawn
+  attempts are offered. Public rejections never advance the position.
+- Discount unsupported queen recaptures in Cincinnati. Preserve owner-written
+  descriptions while migrating the original Wild 16 profile template.
+- Use the local geometric priors for the two new rulesets. Wild 16 retains
+  its existing priors. No new runtime dependencies are required.
+
 ## 1.5.1 — Public spectator preference
 
 Darkboard chooses Public for its own seat in every active game, including
