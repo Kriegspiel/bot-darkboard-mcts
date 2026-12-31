@@ -160,9 +160,13 @@ def _mating_net(
 ) -> str | None:
     """Favor a likely check that also takes away every king escape."""
     side = belief.material_summary.get("black" if belief.color else "white")
-    # Seven announced pawn captures suggest one pawn may remain. A hidden
-    # promotion can make this inference wrong, so keep every other attempt.
     if not isinstance(side, dict) or side.get("pieces_remaining") != 2 or side.get("pawns_captured") != 7:
+        return None
+    # A hidden promotion can leave the pawn estimate on the last rank
+    # before promotion. Require most of the estimate farther back.
+    seventh = chess.BB_RANK_2 if belief.color else chess.BB_RANK_7
+    advanced = sum(belief.opponent_pawns[sq] for sq in chess.scan_forward(seventh))
+    if sum(belief.opponent_pawns) - advanced <= 0.5:
         return None
     choice = None
     best = 0.0

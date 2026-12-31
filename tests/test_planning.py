@@ -547,3 +547,20 @@ def test_wild16_mating_net_defers_to_announcements_and_other_endings(monkeypatch
     ticks = iter((0.0, 1.0))
     monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1.0))
     assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_defers_when_the_remaining_pawn_may_have_promoted(color):
+    view = _sparse_wild16(color)
+    rook = view.legal_actions[2]
+    scores = _scores(view)
+    scores[rook] = replace(scores[rook], check_probability=1)
+    assert _plan(view, scores)[0] == rook
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    # The capture count does not distinguish a pawn on its seventh rank
+    # from a promoted piece. Do not force the rook check on this evidence.
+    for mass in (0.5, 1.0):
+        pawns = {chess.A2: mass, chess.H7: 1 - mass}
+        uncertain = replace(view, opponent_pawns=tuple(pawns.get(sq, 0.0) for sq in squares))
+        assert _plan(uncertain, scores) == view.legal_actions
+    assert _plan(replace(view, opponent_pawns=(0.0,) * 64), scores) == view.legal_actions

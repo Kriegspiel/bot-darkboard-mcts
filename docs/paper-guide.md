@@ -284,6 +284,11 @@ The [planner](../src/darkboard_mcts/planning.py) applies a narrower
 local heuristic in Wild 16. It requires two opposing men remaining and
 seven announced pawn captures. The last man besides the king might
 still be a pawn. Promotions are hidden, so the count cannot prove this.
+A pawn estimate can accumulate on its seventh rank even after it
+has promoted. Require more than half a pawn of estimated occupancy
+farther from promotion. This is a local guard against treating a
+promoted piece as immobile. It can also skip a real mating chance.
+
 Check responses, announced pawn tries and existing promotion priorities
 come first. Skip the heuristic immediately after an opponent capture.
 
