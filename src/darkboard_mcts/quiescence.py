@@ -234,12 +234,15 @@ def _clamp(value: float, minimum: float, maximum: float) -> float:
     return min(maximum, max(minimum, value))
 
 
-def exchange_gain(belief: BeliefState, board: chess.Board, target: int, pressure: float) -> float:
+def exchange_gain(
+    belief: BeliefState, board: chess.Board, target: int, pressure: float, *, pawn_reply: float = 0.0
+) -> float:
     """Expected recovery after losing the man on target (AI 2010, Fig. 9).
 
     Try the least costly available defender, then expose x-ray defenders.
     At each turn we may decline an unprofitable exchange. The opposing
     capturer's type is hidden, so infer its value from the attack sources.
+    A predicted pawn try contributes only to the first capturer's value.
     """
     attackers = board.attackers_mask(belief.color, target) & ~board.kings
     if not attackers or pressure <= 0:
@@ -259,12 +262,13 @@ def exchange_gain(belief: BeliefState, board: chess.Board, target: int, pressure
         # One attacking man has already moved onto target. Only the remaining
         # expected attackers can retaliate in the next exchange.
         reply = min(1.0, max(0.0, pawns + pieces - depth - 1.0))
-        sequence.append((clear, reply, PIECE_VALUES[board.piece_type_at(source)]))
+        value = gain if depth else pawn_reply * PIECE_VALUES[chess.PAWN] + (1 - pawn_reply) * gain
+        sequence.append((clear, reply, PIECE_VALUES[board.piece_type_at(source)], value))
         if not reply:
             break
         occupied &= ~chess.BB_SQUARES[source]
         attackers = board.attackers_mask(belief.color, target, occupied) & occupied & ~board.kings
     recovery = 0.0
-    for clear, reply, cost in reversed(sequence):
-        recovery = clear * max(0.0, gain - reply * (cost - recovery))
+    for clear, reply, cost, value in reversed(sequence):
+        recovery = clear * max(0.0, value - reply * (cost - recovery))
     return recovery

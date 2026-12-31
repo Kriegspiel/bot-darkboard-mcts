@@ -64,6 +64,7 @@ class ActionScore:
     endgame_urgency: float = 0.0
     decision_adjustment: float = 0.0
     extra_retaliation_probability: float = 0.0
+    quiet_pawn_prior: float = 0.0
 
 
 def ranked_action_scores(belief: BeliefState) -> tuple[ActionScore, ...]:
@@ -155,7 +156,7 @@ def _score(belief: BeliefState, board: chess.Board, uci: str, memory: TurnMemory
     )
     legality_penalty = outcome.illegal_probability * weights.illegal_attempt_penalty
 
-    adjustment = decision_adjustment(belief, board, move, piece.piece_type, outcome, memory)
+    adjustment, pawn_prior = decision_adjustment(belief, board, move, piece.piece_type, outcome, memory)
     score = (
         capture_value
         + check_pressure
@@ -207,6 +208,7 @@ def _score(belief: BeliefState, board: chess.Board, uci: str, memory: TurnMemory
         endgame_urgency=endgame_urgency,
         decision_adjustment=adjustment,
         extra_retaliation_probability=extra_risk,
+        quiet_pawn_prior=pawn_prior if belief.ruleset == "wild16" else 0.0,
     )
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug("action_score %s", action_score)

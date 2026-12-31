@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import patch
 
 import chess
+import pytest
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ranked_action_scores
@@ -124,9 +126,6 @@ def test_mcts_legal_leaf_branches_include_endgame_urgency() -> None:
 def test_leaf_integrates_every_capture_class_once_even_for_rare_events():
     # Both classes on a3 are possible. The black pawn on b4 is the only
     # attacker and can take the rook. No trial count is needed for this sum.
-    from dataclasses import replace
-    import pytest
-
     pawns = list(matrix(chess.A3, 0.01))
     pawns[chess.B4] = 0.99
     belief = BeliefState(
@@ -144,8 +143,14 @@ def test_leaf_integrates_every_capture_class_once_even_for_rare_events():
         assert own["pawn_capture"].probability == pytest.approx(0.01)
         assert own["capture"].probability == pytest.approx(0.02)
         assert own["capture"].opponent_outcomes["capture_a3"].probability == pytest.approx(0.99)
-        assert own["quiet"].opponent_outcomes["capture_a3"].probability == pytest.approx(0.10)
-        expected = own["quiet"].value + 0.01 * 100 + 0.02 * 360 - 500 * (0.03 * 0.99 + 0.97 * 0.10)
+        pawn_reply = 0.99 * 0.99
+        quiet_loss = pawn_reply + (1 - pawn_reply) * 0.10
+        assert own["quiet"].opponent_outcomes["capture_a3"].probability == pytest.approx(quiet_loss)
+        # The explicit reply replaces the major-piece pawn prior only on quiet moves.
+        prior = 500 * 0.38 * 0.99
+        assert own["capture"].value == pytest.approx(own["quiet"].value + 360 - prior)
+        expected = own["quiet"].value + 0.01 * 100 + 0.02 * 360 - 0.03 * prior
+        expected -= 500 * (0.03 * 0.99 + 0.97 * quiet_loss)
         assert node.value == pytest.approx(expected)
         assert r.root.best_value == node.value
     # The loss of a newly captured piece cannot generate a phantom reply.
@@ -155,8 +160,6 @@ def test_leaf_integrates_every_capture_class_once_even_for_rare_events():
 
 
 def test_response_distribution_accounts_for_check_and_every_exposed_man():
-    import pytest
-
     pawns = list(matrix(chess.B4, 1.0))
     pawns[chess.G4] = 0.5
     belief = BeliefState(
@@ -176,7 +179,67 @@ def test_response_distribution_accounts_for_check_and_every_exposed_man():
     assert checking["capture_a3"].probability == pytest.approx(0.30)
     assert checking["capture_h3"].probability == pytest.approx(0.07)
     quiet = action.own_outcomes["quiet"].opponent_outcomes
-    assert quiet["capture_a3"].probability == pytest.approx(2 * quiet["capture_h3"].probability)
+    assert quiet["capture_a3"].probability == pytest.approx(0.99 + 2 * quiet["capture_h3"].probability)
+    assert quiet["quiet"].probability == pytest.approx(0.01 * 0.90)
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_quiet_push_prices_either_pawn_route_once(color):
+    pawns = list(matrix(chess.C5, 0.5))
+    pawns[chess.E5] = 0.4
+    board = chess.Board("8/8/8/8/8/8/2PP4/7K w - - 0 1")
+    if color == chess.BLACK:
+        board = board.mirror()
+        pawns = [pawns[chess.square_mirror(sq)] for sq in chess.SQUARES]
+    exposed, safer = ("d2d4", "c2c4") if color else ("d7d5", "c7c5")
+    belief = BeliefState(color, board.fen(), (exposed, safer), opponent_pawns=tuple(pawns))
+    result = search(belief, config=MCTSConfig(max_iterations=64))
+    assert result.actions == (safer, exposed)
+    replies = result.root.children[exposed].own_outcomes["quiet"].opponent_outcomes
+    capture = "capture_" + exposed[2:]
+    assert set(replies) == {"quiet", capture}
+    pawn_reply = (1 - 0.5 * 0.6) * 0.99
+    assert replies[capture].probability == pytest.approx(pawn_reply + (1 - pawn_reply) * 0.10)
+    assert replies["quiet"].probability == pytest.approx((1 - pawn_reply) * 0.90)
+
+
+def test_accepted_diagonal_clears_a_possible_pawn_attacker_before_scoring():
+    belief = BeliefState(
+        chess.WHITE, "8/8/1B6/8/8/8/8/7K w - - 0 1", ("b6d4",), opponent_pawns=matrix(chess.C5, 0.75)
+    )
+    branches = search(belief, config=MCTSConfig(max_iterations=1)).root.children["b6d4"].own_outcomes
+    assert branches["illegal"].probability == pytest.approx(0.75)
+    assert set(branches["illegal"].opponent_outcomes) == {"retry"}
+    assert set(branches["quiet"].opponent_outcomes) == {"quiet"}
+
+
+def test_wild16_merged_reply_discounts_the_expected_value_of_the_first_recapture():
+    # A pawn or a generic piece can take the knight. The bishop can take back.
+    belief = BeliefState(
+        chess.WHITE,
+        "8/8/8/8/5B2/5N2/8/7K w - - 0 1",
+        ("f3e5",),
+        opponent_pawns=matrix(chess.D6, 0.5),
+        opponent_pieces=matrix(chess.C6, 1.0),
+    )
+    leaf = search(belief, config=MCTSConfig(max_iterations=1)).root.children["f3e5"]
+    reply = leaf.own_outcomes["quiet"].opponent_outcomes["capture_e5"]
+    pawn = 0.5 * 0.99
+    ordinary = (1 - pawn) * 0.10
+    usual_value = (0.5 * 100 + (2 / 7) * 360) / (0.5 + 2 / 7)
+    assert reply.probability == pytest.approx(pawn + ordinary)
+    assert reply.recovery == pytest.approx((pawn * 100 + ordinary * usual_value) / (pawn + ordinary))
+
+
+@pytest.mark.parametrize("ruleset", ["berkeley", "cincinnati"])
+def test_variants_without_counted_tries_retain_their_ordinary_reply_rate(ruleset):
+    belief = BeliefState(
+        chess.WHITE, "8/8/8/8/8/8/8/R6K w - - 0 1", ("a1a3",), ruleset=ruleset,
+        opponent_pawns=matrix(chess.B4, 1),
+    )
+    action = search(belief, config=MCTSConfig(max_iterations=1)).root.children["a1a3"]
+    assert action.prior_score.quiet_pawn_prior == 0
+    assert action.own_outcomes["quiet"].opponent_outcomes["capture_a3"].probability == pytest.approx(0.10)
 
 
 def test_illegal_attempt_leaves_turn_and_projection_intact_and_cannot_repeat():
@@ -195,7 +258,6 @@ def test_illegal_attempt_leaves_turn_and_projection_intact_and_cannot_repeat():
 
 
 def test_tree_grows_and_backs_up_best_decision_without_resampling_the_leaf():
-    import pytest
     from darkboard_mcts.mcts import CONTINUATION_DISCOUNT
 
     belief = BeliefState(chess.WHITE, "8/8/8/8/8/8/8/R6K w - - 0 1", ("a1a2", "a1a2"))

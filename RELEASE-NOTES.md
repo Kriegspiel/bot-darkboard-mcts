@@ -1,5 +1,16 @@
 # Release Notes
 
+## 1.6.2 — Wild 16 pawn replies
+
+- Consider whether a quiet move gives the opponent a pawn try against the
+  moved piece. Weigh its loss and possible recovery in the search using
+  the player's pawn map and the value of the exposed piece.
+- Keep a single reply for captures on the same square. The search never
+  learns which hidden man took the piece. See the
+  [model and assumptions](docs/paper-guide.md#wild-16-pawn-tries-in-162).
+- Cincinnati, Berkeley, the static fallback and deployment settings keep
+  their previous behavior. No dependency or checkpoint changes.
+
 ## 1.6.1 — Berkeley queen exchanges
 
 - Account for a possible immediate reply to an unsupported queen recapture.
