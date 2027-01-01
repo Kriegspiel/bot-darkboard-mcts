@@ -1242,3 +1242,107 @@ def test_cincinnati_blocked_push_requires_a_head_on_pawn_on_its_starting_rank(ro
     )
     scores[route] = replace(scores.pop("a6a7"), uci=route)
     assert _plan(view, scores) == view.legal_actions
+
+
+def _berkeley_failed_pawn(color=chess.WHITE, diagonal=True):
+    board = chess.Board("8/8/P7/8/8/8/8/1K6 w - - 0 50")
+    push, probe, back, step, previous = "a6a7", "a6b7", "b1a1", "b1c1", "a1b1"
+    if not color:
+        board = board.mirror()
+        push, probe, back, step, previous = "a3a2", "a3b2", "b8a8", "b8c8", "a8b8"
+    lead = probe if diagonal else push
+    view = BeliefState(
+        color, board.fen(), (lead, back, step), ruleset="berkeley", ply=99,
+        referee_log=(
+            {"actor": "opponent"},
+            {"actor": "self", "kind": "illegal_move", "move_uci": lead},
+            {"actor": "self", "move_uci": previous},
+            {"actor": "opponent"},
+        ),
+    )
+    return view, {
+        lead: ActionScore(lead, -50, legal_probability=0.1, legality_penalty=81, capture_probability=float(diagonal)),
+        back: ActionScore(back, -80, legal_probability=0.49),
+        step: ActionScore(step, -90, legal_probability=0.5),
+    }
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+@pytest.mark.parametrize("diagonal", [False, True])
+def test_berkeley_unlikely_pawn_retry_can_wait_for_a_visited_alternative(color, diagonal):
+    view, scores = _berkeley_failed_pawn(color, diagonal)
+    lead, back, step = view.legal_actions
+    assert _plan(view, scores) == (step, lead, back)
+    assert _plan(view, {**scores, back: replace(scores[back], legal_probability=0.5)}) == (back, lead, step)
+    assert _plan(view, {lead: scores[lead], back: scores[back]}) == view.legal_actions
+    retry = after_attempt(view, step, {"move_done": False})
+    assert _plan(retry, scores) == (lead, back)
+
+
+def test_berkeley_pawn_retry_compares_weighted_reward_to_the_existing_refusal_cost():
+    view, scores = _berkeley_failed_pawn()
+    lead = view.legal_actions[0]
+    for change in (
+        {"legal_probability": 0.2, "legality_penalty": 72},
+        {"piece_reward": 810},
+        {"legality_penalty": 0},
+    ):
+        assert _plan(view, {**scores, lead: replace(scores[lead], **change)}) == view.legal_actions
+
+
+def test_berkeley_pawn_retry_requires_recent_evidence_and_no_new_tactical_signal(monkeypatch):
+    view, scores = _berkeley_failed_pawn()
+    log = view.referee_log
+    for change in (
+        {"referee_log": log[2:]},
+        {"referee_log": (*log[:1], {**log[1], "actor": "opponent"}, *log[2:])},
+        {"referee_log": (*log[:-1], {"actor": "opponent", "capture_square": "b7"})},
+        {"visible_fen": view.visible_fen.replace("1K6", "1K5R")},
+        {"ruleset": "wild16"}, {"ruleset": "cincinnati"},
+    ):
+        assert _plan(replace(view, **change), scores) == view.legal_actions
+    checked = replace(view, referee_log=(*log[:-1], {"actor": "opponent", "checks": ["CHECK_KNIGHT"]}))
+    assert _plan(checked, scores) == ("b1a1", "b1c1", "a6b7")
+    ticks = iter((0.0, 1.0))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1.0))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def test_berkeley_pawn_retry_can_miss_a_newly_available_capture():
+    view, scores = _berkeley_failed_pawn()
+    # Both quiet knight moves sound the same. Only one lets White take it.
+    for reply in ("c5d7", "c5b7"):
+        board = chess.Board("7k/p7/P7/2n5/8/8/8/K7 w - - 0 49")
+        probe = chess.Move.from_uci("a6b7")
+        assert not board.is_legal(probe)
+        board.push_uci("a1b1")
+        board.push_uci(reply)
+        assert not board.is_check()
+        assert board.is_legal(probe) == (reply == "c5b7")
+        step, retry, _ = _plan(view, scores)
+        assert board.is_legal(chess.Move.from_uci(step))
+        assert retry == probe.uci()
+
+
+def test_berkeley_pawn_retry_leaves_fresh_refusals_and_stale_history_to_search():
+    view, scores = _berkeley_failed_pawn()
+    lead, back, step = view.legal_actions
+    # A rejected king step supplies new information about nearby control.
+    retry = after_attempt(view, back, {"move_done": False})
+    assert _plan(retry, scores) == (lead, step)
+    log = list(view.referee_log)
+    for uci in ("b1b2", "b2c2", "c2b1"):
+        log.extend(({"actor": "self", "move_uci": uci}, {"actor": "opponent"}))
+    assert _plan(replace(view, referee_log=tuple(log)), scores) == view.legal_actions
+
+
+def test_berkeley_pawn_retry_leaves_promotions_first():
+    view, scores = _berkeley_failed_pawn()
+    lead, back, step = view.legal_actions
+    promotion = "a7b8q"
+    view = replace(
+        view, visible_fen="8/P7/8/8/8/8/8/1K6 w - - 0 50", legal_actions=(promotion, back, step),
+        referee_log=tuple({**e, "move_uci": promotion} if e.get("move_uci") == lead else e for e in view.referee_log),
+    )
+    scores[promotion] = replace(scores.pop(lead), uci=promotion)
+    assert _plan(view, scores) == view.legal_actions

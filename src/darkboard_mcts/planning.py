@@ -108,6 +108,8 @@ def apply_priority_plan(
         priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
         if not priority and not (event and event.capture_square is not None):
             priority = _ladder_check(belief, board, moves, scores)
+        if not priority and event and event.capture_square is None and board.occupied == board.kings | board.pawns:
+            priority = _pawn_retry_alternative(belief, board, event, moves, scores)
     elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
         priority = _mating_net(belief, board, moves, scores)
         if not priority and event:
@@ -318,6 +320,33 @@ def _ladder_check(
             if value > best:
                 best, choice = value, uci
     return choice
+
+
+def _pawn_retry_alternative(
+    belief: BeliefState,
+    board: chess.Board,
+    event: RefereeEvent,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """In Berkeley pawn endings, a refused route can still score well through its retry branch."""
+    lead = next(iter(moves))
+    move = moves[lead]
+    top = scores[lead]
+    if move.promotion or board.piece_type_at(move.from_square) != chess.PAWN:
+        return None
+    # Even crediting a generic piece on acceptance, the expected refusal
+    # charge exceeds that immediate reward. Keep new routes available.
+    if top.legal_probability * top.piece_reward >= top.legality_penalty:
+        return None
+    memory = turn_memory(belief, board, referee_events(belief), event)
+    # A refusal on this turn gives fresh evidence. Let the retry search use it.
+    if memory.failed or not memory.recent[lead]:
+        return None
+    for uci in moves:
+        if uci != lead and uci in scores and scores[uci].legal_probability >= 0.5:
+            return uci
+    return None
 
 
 def _likely_blocked_push(belief: BeliefState, board: chess.Board, move: chess.Move) -> bool:
