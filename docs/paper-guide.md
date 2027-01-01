@@ -752,6 +752,44 @@ attacked from another direction. A short search may leave the move
 outside the shortlist. [Tests](../tests/test_planning.py) cover both
 colors, competing attacks, the formation choice, retries and deadlines.
 
+## Cincinnati home-rank recaptures in 1.6.21
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+use referee reports of captures, checks and pawn tries to set immediate
+goals. Cincinnati can announce both a loss and a pawn capture available
+elsewhere. If the loss was on our own back rank, even a pawn that made
+the capture had to promote. A successful recapture on that square takes
+a non-pawn. The announcement does not identify the attacker or prove
+that we can capture it.
+
+For example, White might have a queen on d1 and a pawn on e5 when
+Black takes a rook on a1. White hears that a pawn can capture.
+Trying Qxa1 first could remove a newly promoted queen. A hidden
+blocker on b1 could instead cause a refusal, or a rook on a8 could
+take the queen in return.
+
+The [planner](../src/darkboard_mcts/planning.py) compares scored
+recaptures with the current choice before evaluating formations.
+Keep check evasions, a chosen promotion, a likely check or an existing
+answer on the reported square. Skip castling. Require at least a 50%
+chance of acceptance and at least a 50% conditional chance of capture.
+A move can qualify outside the usual three-candidate shortlist.
+
+Use the same short-term estimate as for announced pawn captures.
+From the capture and check rewards, subtract the refusal cost and the
+expected loss of the moving piece. The latter uses the acceptance
+probability, piece value and estimated control capped at one, following
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+Value the hidden target using the ordinary piece estimate. The best
+recapture must beat both zero and the current estimate. Search order
+breaks ties between recaptures. No action is removed.
+
+The rank restriction, comparison and thresholds are local choices.
+A sparse pawn estimate can miss a promotion and leave no likely
+recapture. A rejection still costs time. [Tests](../tests/test_planning.py)
+cover both colors, alternative promotions, hidden protection, tactical
+priorities, refusals and deadlines.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

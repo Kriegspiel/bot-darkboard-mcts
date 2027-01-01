@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.21 — Cincinnati home-rank recaptures
+
+- After a loss on our own back rank, compare the immediate recapture
+  with a pawn try elsewhere or a quieter plan. A pawn reaching that
+  rank had to promote. Check evasions, selected promotions and likely
+  checks still come first.
+- A hidden blocker can cost another attempt and a defender may take
+  the recapturing piece. See the
+  [decision rule and limits](docs/paper-guide.md#cincinnati-home-rank-recaptures-in-1621).
+- Berkeley, Wild 16, search limits, fallback, dependencies and saved
+  beliefs are unchanged.
+
 ## 1.6.20 — Wild 16 queen safety
 
 - When several quiet moves score closely, the planner can develop
