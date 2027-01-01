@@ -1483,3 +1483,138 @@ def test_wild16_back_rank_check_keeps_an_evasion_by_the_threatened_major():
     assert _plan(retry) == ("h1h3", "f2g2")
     board.push_uci("h1h3")
     assert not board.is_check() and not board.pieces(chess.QUEEN, chess.BLACK)
+
+
+def _battery_view(color=chess.WHITE):
+    board = chess.Board("8/8/8/K7/8/2Q5/1Q6/8 w - - 0 1")
+    actions = ("c3c4", "c3g7", "a5a4")
+    if not color:
+        board = board.mirror()
+        actions = ("c6c5", "c6g2", "a4a5")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    kings = {chess.H7: 0.2, chess.H5: 0.8}
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="berkeley", ply=125,
+        material_summary={chess.COLOR_NAMES[not color]: {"pieces_remaining": 2}},
+        referee_log=({"actor": "opponent", "move_done": True},),
+        opponent_king=tuple(kings.get(sq, 0.0) for sq in squares),
+        opponent_pawns=tuple(float(sq == chess.E7) for sq in squares),
+    )
+    scores = {k: ActionScore(k, -100 * i, check_probability=0.2) for i, k in enumerate(actions)}
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_berkeley_queen_battery_can_mate_when_the_advance_clears_its_own_support(color):
+    view, scores = _battery_view(color)
+    lead, contact, retry = view.legal_actions
+    assert _plan(view, scores) == (contact, lead, retry)
+    # Both hidden king locations are consistent with the same input.
+    for rank, mate in ((7, True), (5, False)):
+        board = chess.Board(view.visible_fen)
+        board.set_piece_at(chess.square(7, rank - 1 if color else 8 - rank), chess.Piece(chess.KING, not color))
+        board.set_piece_at(chess.E7 if color else chess.E2, chess.Piece(chess.PAWN, not color))
+        assert board.is_valid()
+        board.push_uci(contact)
+        assert board.is_checkmate() == mate
+    refused = after_attempt(view, contact, {"move_done": False})
+    assert _plan(refused, scores) == (lead, retry)
+
+
+def test_berkeley_queen_battery_requires_adjacent_queens_and_no_unverified_gap():
+    view, scores = _battery_view()
+    for rank2, rank1 in (("8", "Q7"), ("1B6", "8"), ("2Q5", "8")):
+        fen = f"8/8/8/K7/8/2Q5/{rank2}/{rank1} w - - 0 1"
+        assert _plan(replace(view, visible_fen=fen), scores) == view.legal_actions
+    # A king in the interior still has a flight outside the queen's reach.
+    mobile = tuple(float(sq == chess.F7) for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_king=mobile), scores) == view.legal_actions
+
+
+def test_berkeley_queen_battery_respects_defenders_and_earlier_tactics():
+    view, scores = _battery_view()
+    lead, contact, _ = view.legal_actions
+    # An opposing knight on e6 could take the checker on g7.
+    guarded = replace(
+        view, opponent_pawns=(0.0,) * 64,
+        opponent_pieces=tuple(float(sq == chess.E6) for sq in chess.SQUARES),
+    )
+    assert _plan(guarded, scores) == view.legal_actions
+    assert _plan(view, {**scores, lead: replace(scores[lead], capture_probability=0.5)}) == view.legal_actions
+    for update in ({"legal_probability": 0.49}, {"check_probability": 0}):
+        assert _plan(view, {**scores, contact: replace(scores[contact], **update)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead]}) == view.legal_actions
+    for remaining in (1, 3):
+        other = replace(view, material_summary={"black": {"pieces_remaining": remaining}})
+        assert _plan(other, scores) == view.legal_actions
+    assert _plan(replace(view, material_summary={}), scores) == view.legal_actions
+
+
+def test_berkeley_queen_battery_requires_a_quiet_reply_and_time_to_finish(monkeypatch):
+    view, scores = _battery_view()
+    for history in ((), ({"actor": "opponent", "capture_square": "f3"},)):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    for ruleset in ("wild16", "cincinnati"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+    ticks = iter((0, 1))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def test_berkeley_queen_battery_keeps_an_equally_likely_mating_line():
+    view, scores = _battery_view()
+    # On f7 our king helps Qh3 seal every flight for a king on h7.
+    lead = "c3h3"
+    actions = (lead, *view.legal_actions[1:])
+    board = chess.Board("8/5K2/8/8/8/2Q5/1Q6/8 w - - 0 1")
+    view = replace(view, visible_fen=board.fen(), legal_actions=actions)
+    scores[lead] = ActionScore(lead, 0, check_probability=1.0)
+    assert _plan(view, scores) == actions
+    board.set_piece_at(chess.H7, chess.Piece(chess.KING, chess.BLACK))
+    board.set_piece_at(chess.E7, chess.Piece(chess.PAWN, chess.BLACK))
+    assert board.is_valid()
+    board.push_uci(lead)
+    assert board.is_checkmate()
+
+
+@pytest.mark.parametrize(
+    ("fen", "lead", "contact", "king"),
+    [
+        ("8/8/8/K7/8/8/1QQ5/8", "c2c4", "c2f2", chess.F1),
+        ("8/8/8/8/8/1Q6/1Q6/4K3", "b3d3", "b3b6", chess.A6),
+    ],
+)
+def test_berkeley_queen_battery_also_works_on_ranks_and_files(fen, lead, contact, king):
+    view = replace(
+        _position(fen, lead, contact, move_done=True), ruleset="berkeley",
+        material_summary={"black": {"pieces_remaining": 2}},
+        opponent_king=tuple(float(sq == king) for sq in chess.SQUARES),
+        opponent_pawns=tuple(float(sq == chess.H7) for sq in chess.SQUARES),
+    )
+    scores = {lead: ActionScore(lead, 100), contact: ActionScore(contact, 0, check_probability=1)}
+    assert _plan(view, scores) == (contact, lead)
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(king, chess.Piece(chess.KING, chess.BLACK))
+    board.set_piece_at(chess.H7, chess.Piece(chess.PAWN, chess.BLACK))
+    assert board.is_valid()
+    board.push_uci(contact)
+    assert board.is_checkmate()
+
+
+def test_berkeley_queen_battery_must_capture_a_shield_on_its_own_line():
+    view, scores = _battery_view()
+    lead, contact, retry = view.legal_actions
+    view = replace(
+        view, opponent_king=tuple(float(sq == chess.H8) for sq in chess.SQUARES),
+        opponent_pawns=tuple(float(sq == chess.G7) for sq in chess.SQUARES),
+    )
+    # A positive estimate of check alone does not establish that this line can open.
+    assert _plan(view, scores) == view.legal_actions
+    scores[contact] = replace(scores[contact], capture_probability=1)
+    assert _plan(view, scores) == (contact, lead, retry)
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.H8, chess.Piece(chess.KING, chess.BLACK))
+    board.set_piece_at(chess.G7, chess.Piece(chess.PAWN, chess.BLACK))
+    assert board.is_valid()
+    board.push_uci(contact)
+    assert board.is_checkmate()

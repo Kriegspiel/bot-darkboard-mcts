@@ -110,6 +110,8 @@ def apply_priority_plan(
         priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
         if not priority and not (event and event.capture_square is not None):
             priority = _ladder_check(belief, board, moves, scores)
+            if not priority and event:
+                priority = _queen_battery(belief, board, moves, scores)
         if not priority and event and event.capture_square is None and board.occupied == board.kings | board.pawns:
             priority = _pawn_retry_alternative(belief, board, event, moves, scores)
     elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
@@ -321,6 +323,65 @@ def _ladder_check(
             value = mass * score.legal_probability
             if value > best:
                 best, choice = value, uci
+    return choice
+
+
+def _queen_battery(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """Extend two aligned queens to cover every flight of a possible edge king."""
+    if board.queens.bit_count() < 2:
+        return None
+    side = belief.material_summary.get("black" if belief.color else "white")
+    if not isinstance(side, dict) or side.get("pieces_remaining") != 2:
+        return None
+    first = next(iter(moves))
+    lead = moves[first]
+    if lead.promotion or scores[first].capture_probability >= 0.5:
+        return None
+
+    best = 0.0
+    choice = None
+    for uci, move in moves.items():
+        score = scores.get(uci)
+        if not score or score.legal_probability < 0.5 or score.check_probability <= 0:
+            continue
+        source, target = move.from_square, move.to_square
+        if board.piece_type_at(source) != chess.QUEEN:
+            continue
+        # The front queen travels directly away from its neighbor. Acceptance
+        # proves the whole line between them clear, so neither can be taken by a king.
+        partners = board.queens & chess.BB_KING_ATTACKS[source]
+        if not any(chess.between(rear, target) & chess.BB_SQUARES[source] for rear in chess.scan_forward(partners)):
+            continue
+        adjacent = chess.BB_KING_ATTACKS[target]
+        covered = adjacent | chess.BB_SQUARES[target]
+        possible = adjacent & ~(board.occupied | chess.between(source, target))
+        # A king straight ahead was already shielded from the front queen.
+        # A contact check on that line has to capture the shield.
+        if not score.capture_probability:
+            possible &= ~chess.ray(source, target)
+        mass = sum(
+            belief.opponent_king[sq] for sq in chess.scan_forward(possible)
+            if not chess.BB_KING_ATTACKS[sq] & ~covered
+        )
+        value = mass * score.legal_probability
+        if value <= best or not mating_net_mass(belief, board, move):
+            continue
+        # The other man could still take the checking queen.
+        conditioned = cleared_path(belief, board, move)
+        risk = control_at(conditioned, project_move(board, move), target) - sum(
+            conditioned.opponent_king[sq] for sq in chess.scan_forward(adjacent)
+        )
+        if mass > risk:
+            best, choice = value, uci
+
+    if choice and choice != first and board.piece_type_at(lead.from_square) in (chess.ROOK, chess.QUEEN):
+        if mating_net_mass(belief, board, lead) * scores[first].legal_probability >= best:
+            return None
     return choice
 
 
