@@ -1346,3 +1346,124 @@ def test_berkeley_pawn_retry_leaves_promotions_first():
     )
     scores[promotion] = replace(scores.pop(lead), uci=promotion)
     assert _plan(view, scores) == view.legal_actions
+
+
+def _back_rank_check(color=chess.WHITE, *, pawn=0.35, piece=0.20, major=True):
+    board = chess.Board("8/8/8/8/8/4N3/5Q2/5K1R w - - 0 1")
+    if not major:
+        board.remove_piece_at(chess.H1)
+    actions = ("f1e1", "f2g2", "e3g2", "f1g2")
+    target = chess.G2
+    if not color:
+        board = board.mirror()
+        target = chess.G7
+        actions = tuple(uci.translate(str.maketrans("123", "876")) for uci in actions)
+    return BeliefState(
+        color, board.fen(), actions, ruleset="wild16", ply=48,
+        referee_log=({"actor": "opponent", "checks": ["CHECK_SHORT_DIAGONAL"]},),
+        opponent_pawns=tuple(pawn if sq == target else 0.0 for sq in chess.SQUARES),
+        opponent_pieces=tuple(piece if sq == target else 0.0 for sq in chess.SQUARES),
+    )
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_back_rank_check_tries_the_king_then_the_cheapest_fork_defender(color):
+    view = _back_rank_check(color)
+    escape, queen, knight, king = view.legal_actions
+    assert _plan(view) == (king, escape, queen, knight)
+    retry = after_attempt(view, king, {"move_done": False})
+    assert _plan(retry) == (knight, escape, queen)
+    retry = after_attempt(retry, knight, {"move_done": False})
+    assert _plan(retry) == (queen, escape)
+    assert _plan(after_attempt(retry, queen, {"move_done": False})) == (escape,)
+
+
+def test_wild16_back_rank_check_needs_a_likely_pawn_unless_it_forks_a_major():
+    for pawn, piece, major, expected in (
+        (0.50, 0.00, False, "f1g2"),
+        (0.49, 0.20, False, "f1e1"),
+        (0.25, 0.25, True, "f1g2"),
+        (0.25, 0.24, True, "f1e1"),
+        (0.25, 0.26, True, "f1e1"),
+    ):
+        assert _plan(_back_rank_check(pawn=pawn, piece=piece, major=major))[0] == expected
+    view = _back_rank_check(pawn=0.7, major=False)
+    retry = after_attempt(view, "f1g2", {"move_done": False})
+    assert _plan(retry) == retry.legal_actions
+
+
+@pytest.mark.parametrize("ruleset", ["berkeley", "cincinnati"])
+def test_wild16_back_rank_check_does_not_change_other_rules(ruleset):
+    view = replace(_back_rank_check(), ruleset=ruleset)
+    assert _plan(view) == view.legal_actions
+
+
+def test_wild16_back_rank_check_preserves_an_existing_answer_and_stronger_evidence(monkeypatch):
+    view = _back_rank_check()
+    escape, queen, knight, king = view.legal_actions
+    already = replace(view, legal_actions=(queen, escape, knight, king))
+    assert _plan(already) == already.legal_actions
+    for change in ({"next_turn_pawn_tries": 1}, {"capture_square": "h3"}):
+        event = {**view.referee_log[0], **change}
+        assert _plan(replace(view, referee_log=(event,))) == view.legal_actions
+    same = {**view.referee_log[0], "capture_square": "g2"}
+    assert _plan(replace(view, referee_log=(same,)))[0] == king
+    ticks = iter((0.0, 1.0))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks))
+    assert _plan(view, deadline=0.5) == view.legal_actions
+
+
+def test_wild16_back_rank_check_requires_one_matching_diagonal_and_our_home_rank():
+    view = _back_rank_check()
+    for checks in (["CHECK_LONG_DIAGONAL"], ["CHECK_FILE"], ["CHECK_SHORT_DIAGONAL", "CHECK_KNIGHT"]):
+        event = {**view.referee_log[0], "checks": checks}
+        assert _plan(replace(view, referee_log=(event,)))[0] == "f1e1"
+    away = replace(
+        _back_rank_check(chess.BLACK), color=chess.WHITE,
+        visible_fen="5K1R/5Q2/4N3/8/8/8/8/8 w - - 0 1",
+    )
+    assert _plan(away)[0] == "f8e8"
+
+
+def test_wild16_back_rank_check_can_be_a_pawn_or_a_distant_slider():
+    # Only the referee can distinguish a pawn, a guarded pawn and a bishop.
+    view = _back_rank_check()
+    for rank_three, rank_two, king_safe in (
+        ("4N3", "5Qp1", True), ("4N2b", "5Qp1", False), ("4N2b", "5Q2", False),
+    ):
+        board = chess.Board(f"k7/8/8/8/8/{rank_three}/{rank_two}/5K1R w - - 0 1")
+        assert board.is_valid() and board.is_check()
+        step = _plan(view)[0]
+        assert step == "f1g2"
+        assert board.is_legal(chess.Move.from_uci(step)) == king_safe
+        if not king_safe:
+            retry = after_attempt(view, step, {"move_done": False})
+            move = chess.Move.from_uci(_plan(retry)[0])
+            assert move.uci() == "e3g2" and board.is_legal(move)
+            board.push(move)
+            assert not any(response.promotion for response in board.legal_moves)
+
+
+def test_wild16_back_rank_check_can_require_a_queen_to_prevent_promotion_mate():
+    board = chess.Board("k3r3/1b6/8/8/8/8/5Qp1/5K1R w - - 0 1")
+    assert board.is_valid() and board.is_check()
+    assert {move.uci() for move in board.legal_moves} == {"f1g1", "f2g2"}
+    view = replace(
+        _back_rank_check(), visible_fen="8/8/8/8/8/8/5Q2/5K1R w - - 0 1",
+        legal_actions=("f1g1", "f2g2", "f1g2"),
+    )
+    failed = _plan(view)[0]
+    assert failed == "f1g2" and not board.is_legal(chess.Move.from_uci(failed))
+    retry = after_attempt(view, failed, {"move_done": False})
+    assert _plan(retry) == ("f2g2", "f1g1")
+
+    escape = board.copy()
+    escape.push_uci("f1g1")
+    escape.push_uci("g2h1q")
+    assert escape.is_checkmate()
+
+    board.push_uci("f2g2")
+    assert not any(reply.promotion for reply in board.legal_moves)
+    board.push_uci("b7g2")
+    board.push_uci("f1g2")
+    assert not board.is_checkmate()
