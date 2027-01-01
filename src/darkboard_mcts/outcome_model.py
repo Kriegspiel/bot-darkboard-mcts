@@ -299,8 +299,13 @@ def check_sources(
         for sq in chess.scan_forward(attacks & ~projected.occupied):
             if not belief.opponent_king[sq]:
                 continue
+            path = chess.between(source, sq)
+            # A retreat cannot check through the mover's old square. Any
+            # intervening man that shielded the king must still be there.
+            if source == move.to_square and path & chess.BB_SQUARES[move.from_square] & sliders:
+                continue
             clear = 1.0
-            for blocker in chess.scan_forward(chess.between(source, sq)):
+            for blocker in chess.scan_forward(path):
                 clear *= _empty(belief, blocker)
             mass = clear * belief.opponent_king[sq]
             if mass and (sq not in sources_by_king or mass > sources_by_king[sq][1]):
