@@ -142,6 +142,11 @@ def apply_priority_plan(
     if len(shortlist) < 2 or shortlist[0] != actions[0]:
         return actions
 
+    if belief.ruleset == "wild16" and event and event.capture_square is None and not event.minimum_pawn_tries:
+        shield = _queen_shield(belief, board, moves, scores, shortlist)
+        if shield:
+            return actions if deadline is not None and time.monotonic() >= deadline else _first(actions, shield)
+
     lead = moves[actions[0]]
     if belief.ruleset == "berkeley" and board.piece_type_at(lead.from_square) in (chess.QUEEN, chess.ROOK):
         # A refused king step is evidence of control (AI 2010, §5.2).
@@ -190,6 +195,31 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _queen_shield(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+    shortlist: list[str],
+) -> str | None:
+    """Develop a knight to screen a back-rank queen from a hidden slider."""
+    home = chess.BB_RANK_1 if belief.color else chess.BB_RANK_8
+    knights, queens = board.knights & home, board.queens & home
+    if not knights or not queens:
+        return None
+    for uci in shortlist:
+        move = moves[uci]
+        if not knights & chess.BB_SQUARES[move.from_square] or scores[uci].exposed_piece_capture_probability >= 0.5:
+            continue
+        # Landing one diagonal step ahead of the queen seals the whole ray.
+        for queen in chess.scan_forward(queens & chess.BB_PAWN_ATTACKS[not belief.color][move.to_square]):
+            after = project_move(board, move)
+            risk = control_at(cleared_path(belief, board, move), after, queen)
+            if risk < control_at(belief, board, queen):
+                return uci
+    return None
 
 
 def _bishop_retreat(

@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.20 — Wild 16 queen safety
+
+- When several quiet moves score closely, the planner can develop
+  a back-rank knight to block an open diagonal to a queen on the
+  same rank. It checks whether the move reduces the estimated number
+  of attackers, including any line the departing knight opens.
+- The knight may become a target and a different line may still
+  threaten the queen. See the
+  [decision rule and limits](docs/paper-guide.md#wild-16-queen-safety-in-1620).
+- Berkeley, Cincinnati, check evasions, pawn hints, search limits,
+  fallback, dependencies and saved beliefs are unchanged.
+
 ## 1.6.19 — Berkeley checks with two queens
 
 - When the opponent has a king and one other man, consider a close
