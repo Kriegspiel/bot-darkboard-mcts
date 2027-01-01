@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.18 — Checks after a retreat
+
+- In all three variants, a rook, bishop or queen no longer earns
+  check credit for looking back through the square it just left.
+  A blocker that shielded the enemy king on that line is still there.
+- Checks on a new line, discoveries by another piece, promotions and
+  captures of blockers ahead remain possible. See the
+  [model and limits](docs/paper-guide.md#checks-after-a-retreat-in-1618).
+- Check forecasts improved across earlier games. Individual search
+  decisions can still worsen, including missed mates. Time limits,
+  fallback, dependencies and saved beliefs are unchanged.
+
 ## 1.6.17 — Wild 16 promotion defense
 
 - When a diagonal check reaches our king on its home rank, look for

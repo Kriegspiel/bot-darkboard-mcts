@@ -645,6 +645,36 @@ guarded pawn from a distant slider. The [planner tests](../tests/test_planning.p
 pair these cases and include a position where a queen must stop a
 promotion mate.
 
+## Checks after a retreat in 1.6.18
+
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+estimate the chance of check from the enemy king's probability on
+threatened squares and the chance of a clear path. The
+[outcome model](../src/darkboard_mcts/outcome_model.py) applies a
+local geometric constraint before adding that probability.
+
+Suppose our rook moves from c4 to b4. If the enemy king is on g4,
+at least one man must already shield it from the rook on c4. Our
+opponent could never have ended a legal turn with that king in
+check. Moving the rook to b4 leaves that shield in place, even if
+the move captures something on b4. Multiplying individual vacancy
+estimates can otherwise give this impossible check positive weight.
+
+The same argument applies on files and diagonals. Skip a direct
+check by a rook, bishop or queen when its old square lies strictly
+between its new square and the candidate king. Keep other possible
+checks, including a rook on b4 checking up the b-file, a check
+uncovered by the departing man, and a pawn becoming a rook or queen.
+A move towards the king can capture a blocker ahead. Its estimate
+still uses the existing approximation for check and capture.
+
+This changes check rewards and the search branches for likely
+replies in all three variants. It leaves the persistent occupancy
+maps alone. Better forecasts in aggregate can still lead to a missed
+mate or an extra refusal on an individual turn. See the
+[geometry tests](../tests/test_outcome_model.py) and
+[search tests](../tests/test_mcts.py).
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

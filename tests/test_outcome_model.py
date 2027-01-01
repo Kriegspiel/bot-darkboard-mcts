@@ -170,3 +170,56 @@ def test_castling_can_never_capture_a_hidden_blocker(fen, uci):
     belief = BeliefState(chess.Board(fen).turn, fen, (uci,), opponent_pieces=matrix(move.to_square, 1.0))
     outcome = outcome_for(belief, uci)
     assert outcome.legal_probability == outcome.capture_probability == outcome.expected_capture_value == 0
+
+
+@pytest.mark.parametrize(
+    "fen, uci, king, shield",
+    [
+        ("8/8/8/8/2R5/8/8/K7 w - - 0 1", "c4b4", "g4", "e4"),
+        ("k7/8/4r3/8/8/8/8/8 b - - 0 1", "e6e7", "e2", "e4"),
+        ("8/8/8/8/8/2B5/8/7K w - - 0 1", "c3b2", "f6", "e5"),
+        ("8/8/8/3Q4/8/8/8/K7 w - - 0 1", "d5c6", "g2", "f3"),
+    ],
+)
+def test_slider_retreat_cannot_check_through_its_old_square(fen, uci, king, shield):
+    board = chess.Board(fen)
+    belief = BeliefState(
+        board.turn, fen, (uci,),
+        opponent_king=matrix(chess.parse_square(king), 1.0),
+        opponent_pieces=matrix(chess.parse_square(shield), 0.4),
+    )
+    # Marginal occupancy leaves a 60% chance of an open path. In any
+    # legal position with the king here, there must be a blocker.
+    assert outcome_for(belief, uci).check_probability == 0
+
+    board.set_piece_at(chess.parse_square(king), chess.Piece(chess.KING, not board.turn))
+    board.set_piece_at(chess.parse_square(shield), chess.Piece(chess.KNIGHT, not board.turn))
+    move = chess.Move.from_uci(uci)
+    assert board.is_valid() and board.is_legal(move)
+    assert not board.gives_check(move)
+
+
+def test_slider_retreat_keeps_new_check_on_another_axis():
+    king = list(matrix(chess.G4, 0.7))
+    king[chess.B8] = 0.3
+    belief = BeliefState(
+        chess.WHITE, "8/8/8/8/2R5/8/8/K7 w - - 0 1", ("c4b4",),
+        opponent_king=tuple(king), opponent_pieces=matrix(chess.B5, 0.2),
+    )
+    assert outcome_for(belief, "c4b4").check_probability == pytest.approx(0.3 * 0.8)
+
+
+def test_slider_can_check_by_capturing_a_blocker_ahead():
+    belief = BeliefState(
+        chess.WHITE, "8/8/8/8/2R5/8/8/K7 w - - 0 1", ("c4e4",),
+        opponent_king=matrix(chess.G4, 1.0), opponent_pieces=matrix(chess.E4, 1.0),
+    )
+    outcome = outcome_for(belief, "c4e4")
+    assert outcome.capture_probability == outcome.check_probability == 1
+
+
+def test_promotion_can_check_back_through_the_pawns_old_square():
+    belief = BeliefState(
+        chess.WHITE, "8/2P5/8/8/8/8/8/K7 w - - 0 1", ("c7c8r",), opponent_king=matrix(chess.C4, 1.0)
+    )
+    assert outcome_for(belief, "c7c8r").check_probability == 1

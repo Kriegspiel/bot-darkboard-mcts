@@ -297,3 +297,19 @@ def test_zero_time_and_expired_budget_keep_full_fallback_no_partial_order():
     assert result.iterations == 0
     assert result.actions == fallback
     assert search(belief, config=MCTSConfig(time_budget_seconds=0)).actions == fallback
+
+
+@pytest.mark.parametrize("ruleset", ["cincinnati", "berkeley", "wild16"])
+def test_retreat_keeps_discovered_check_without_a_spurious_direct_check(ruleset):
+    king = list(matrix(chess.F6, 0.75))
+    king[chess.C8] = 0.25
+    belief = BeliefState(
+        chess.WHITE, "8/8/8/8/8/2B5/8/2R4K w - - 0 1", ("c3b2",),
+        ruleset=ruleset, opponent_king=tuple(king), opponent_pieces=matrix(chess.E5, 0.4),
+    )
+    result = search(belief, config=MCTSConfig(time_budget_seconds=1, max_iterations=1))
+    action = result.root.children["c3b2"]
+    # Only the rook on c1 can have delivered a new check.
+    assert action.prior_score.check_probability == pytest.approx(0.25)
+    assert action.own_outcomes["check"].probability == pytest.approx(0.25)
+    assert action.own_outcomes["quiet"].probability == pytest.approx(0.75)
