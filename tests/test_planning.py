@@ -1145,3 +1145,100 @@ def test_wild16_rook_contact_leaves_leading_promotion_alone():
     view = replace(view, visible_fen=board.fen(), legal_actions=("a7a8q", retry, contact))
     scores["a7a8q"] = ActionScore("a7a8q", 900)
     assert _plan(view, scores) == view.legal_actions
+
+
+def _blocked_push(color=chess.WHITE):
+    board = chess.Board("8/8/P7/8/8/8/8/4K3 w - - 0 6")
+    push, step, other = "a6a7", "e1e2", "e1d2"
+    if not color:
+        board = board.mirror()
+        push, step, other = "a3a2", "e8e7", "e8d7"
+    target = chess.Move.from_uci(push).to_square
+    quiet = {"actor": "opponent"}
+    refused = {"actor": "self", "kind": "illegal_move", "move_uci": push}
+    view = BeliefState(
+        color, board.fen(), (push, step, other), ruleset="cincinnati", ply=11,
+        opponent_pawns=tuple(0.8 if sq == target else 0.0 for sq in chess.SQUARES),
+        referee_log=(
+            quiet, refused, {"actor": "self", "move_uci": step}, quiet,
+            refused, {"actor": "self", "move_uci": step[2:] + step[:2]}, quiet,
+        ),
+    )
+    scores = {
+        push: ActionScore(push, -100, legal_probability=0.2),
+        step: ActionScore(step, -125, legal_probability=0.4),
+        other: ActionScore(other, -126, legal_probability=0.9),
+    }
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_cincinnati_blocked_push_defers_to_a_more_likely_near_tie(color):
+    view, scores = _blocked_push(color)
+    push, step, other = view.legal_actions
+    assert _plan(view, scores) == (step, push, other)
+    assert _plan(view, scores, deadline=0.0) == view.legal_actions
+    assert _plan(after_attempt(view, step, {"move_done": False}), scores) == (push, other)
+    assert _plan(view, {push: scores[push], other: scores[other]}) == view.legal_actions
+    for change in ({"score": -126}, {"legal_probability": 0.2}):
+        assert _plan(view, {**scores, step: replace(scores[step], **change)}) == view.legal_actions
+
+
+def test_cincinnati_blocked_push_needs_two_distinct_earlier_turns_outside_check():
+    view, scores = _blocked_push()
+    log = view.referee_log
+    for history in (
+        log[3:], (*log[3:5], *log[4:]), (*log[3:], log[1]),
+        ({**log[0], "special_announcement": "CHECK_RANK"}, *log[1:]),
+        (*log[:3], {**log[3], "capture_square": "b6"}, *log[4:]),
+        (*log[:2], {"actor": "self", "move_uci": "a5a6"}, *log[3:]),
+        (*log[:2], {"actor": "self", "move_uci": "a7b7"}, *log[3:]),
+        (*log[:2], {"actor": "self"}, *log[3:]),
+    ):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    # A status line and an opponent refusal do not start another turn.
+    turns = (
+        {"black": [log[0]]},
+        {"white": list(log[1:3]), "black": [log[3]]},
+        {"white": list(log[4:6]), "black": [{"kind": "illegal_move"}, log[-1]]},
+        {"white": [{"kind": "status", "message": "No pawn captures"}]},
+    )
+    assert _plan(replace(view, referee_log=(), referee_turns=turns), scores)[0] == "e1e2"
+
+
+def test_cincinnati_blocked_push_preserves_announcements_and_other_positions():
+    view, scores = _blocked_push()
+    for notice in ({"capture_square": "h2"}, {"next_turn_has_pawn_capture": True}):
+        log = (*view.referee_log[:-1], {"actor": "opponent", **notice})
+        assert _plan(replace(view, referee_log=log), scores) == view.legal_actions
+    for change in (
+        {"ruleset": "berkeley"}, {"ruleset": "wild16"},
+        {"opponent_pawns": tuple(0.5 if sq == chess.A7 else 0.0 for sq in chess.SQUARES)},
+        {"visible_fen": view.visible_fen.replace("4K3", "Q3K3")},
+    ):
+        assert _plan(replace(view, **change), scores) == view.legal_actions
+
+
+def test_cincinnati_blocked_push_uses_only_the_shortlist_and_keeps_check_evasions_first():
+    view, scores = _blocked_push()
+    push, step, other = view.legal_actions
+    scores[step] = replace(scores[step], legal_probability=0.1)
+    scores[other] = replace(scores[other], score=-125)
+    assert _plan(view, scores) == (other, push, step)
+    longer = replace(view, legal_actions=(push, step, "e1f2", other))
+    scores["e1f2"] = ActionScore("e1f2", -125, legal_probability=0.1)
+    assert _plan(longer, scores) == longer.legal_actions
+    checks = (*view.referee_log[:-1], {"actor": "opponent", "special_announcement": "CHECK_KNIGHT"})
+    assert _plan(replace(view, referee_log=checks), scores) == (step, other, push)
+
+
+@pytest.mark.parametrize(("route", "board"), [("a6b7", "8/8/P7/8/8/8/8/4K3"), ("a5a6", "8/8/8/P7/8/8/8/4K3")])
+def test_cincinnati_blocked_push_requires_a_head_on_pawn_on_its_starting_rank(route, board):
+    view, scores = _blocked_push()
+    log = tuple({**e, "move_uci": route} if e.get("move_uci") == "a6a7" else e for e in view.referee_log)
+    view = replace(
+        view, referee_log=log, visible_fen=board + " w - - 0 6", legal_actions=(route, *view.legal_actions[1:]),
+        opponent_pawns=tuple(0.8 if sq == chess.parse_square(route[2:]) else 0.0 for sq in chess.SQUARES),
+    )
+    scores[route] = replace(scores.pop("a6a7"), uci=route)
+    assert _plan(view, scores) == view.legal_actions

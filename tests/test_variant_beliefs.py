@@ -456,3 +456,40 @@ def test_berkeley_bishop_retreat_uses_only_the_quiet_referee_reply(block):
     board.push_uci("b8c6")
     assert board.is_legal(chess.Move.from_uci("c3b4")) == (block == "c2c3")
     assert _attempt_move(game, result.actions[0])["move_done"]
+
+
+def test_cincinnati_blocked_push_can_reopen_after_a_capture():
+    from darkboard_mcts.evidence import repeated_pawn_block
+    from darkboard_mcts.local_benchmark import _attempt_move, _move_record, _state_payload
+
+    game = KriegspielGame(ruleset="cincinnati")
+    records = []
+    push = chess.Move.from_uci("g3g2")
+
+    def play(line):
+        for uci in line.split():
+            side = chess.COLOR_NAMES[game.turn]
+            ply = 1 + sum(r["move_done"] for r in records)
+            reply = _attempt_move(game, uci)
+            records.append(_move_record(ply=ply, color=side, uci=uci, result=reply))
+            assert reply["move_done"] == (uci != push.uci())
+
+    def black_view():
+        state = _state_payload(
+            game, game_code="test", viewer_color="black", state="active",
+            move_number=1 + sum(r["move_done"] for r in records), move_records=records,
+        )
+        state["rule_variant"] = "cincinnati"
+        return BeliefState.from_api_state(state)
+
+    # The g-pawns oppose each other. Only the local referee sees g2.
+    play("f2f4 g7g5 h2h3 g5g4 a2a3 g4g3 c2c3 g3g2 d7d5 b2b4 g3g2 d8d7 c1b2")
+    view = black_view()
+    assert not chess.Board(view.visible_fen).occupied_co[chess.WHITE]
+    assert all(event.uci is None for event in referee_events(view) if not event.ours)
+    assert repeated_pawn_block(view, push)
+    play("d7h3 g2h3")
+    view = black_view()
+    assert last_opponent_move(view).capture_square == chess.H3
+    assert not repeated_pawn_block(view, push)
+    assert _attempt_move(game, push.uci())["move_done"]

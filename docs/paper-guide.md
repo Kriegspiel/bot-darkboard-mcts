@@ -538,6 +538,39 @@ a hidden man can obstruct the rook or another defender can take the
 queen. A refusal costs clock time. [Planner tests](../tests/test_planning.py)
 show both a mate and a king capture behind the same player view.
 
+## Cincinnati blocked pawn pushes in 1.6.15
+
+A single-step push that fails outside check can reveal an occupied
+square. A pin can give the same answer. An opponent move can also
+make old evidence unreliable. See [Favini, §§4.3.3–4.3.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+and the separate occupancy and legality estimates in
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+
+Consider the special case of two opposing pawns facing each other
+with the hidden pawn still on its starting rank. It cannot advance
+while ours stays there. It can leave by taking one of our men on
+either adjacent diagonal. The capture square would be announced.
+
+After a quiet Cincinnati reply, when we have only our king and
+pawns, the [planner](../src/darkboard_mcts/planning.py) can defer
+a leading push onto that rank. Require more than half the pawn
+estimate on the target and [two earlier turns](../src/darkboard_mcts/evidence.py)
+on which that push failed outside check. Stop counting at our
+pawn’s arrival, our last occupation or crossing of the target,
+or an opposing capture that could have freed the file.
+
+Try the first more likely legal alternative in the existing shortlist
+of up to three visited moves within 25 centipawns of the best backed
+value. Preserve the push for a retry. Check evasions, pawn notices,
+captures on the previous move and promotion priorities take precedence.
+
+The two-turn requirement, probability threshold and material restriction
+are local choices. A pin may have lifted or a different blocker may
+have moved. Delaying the push can miss a promotion opportunity and the
+alternative can also be refused. The [planner tests](../tests/test_planning.py)
+cover both colors and [a referee test](../tests/test_variant_beliefs.py)
+shows how a capture can reopen the file.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
