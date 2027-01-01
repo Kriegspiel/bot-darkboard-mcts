@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.17 — Wild 16 promotion defense
+
+- When a diagonal check reaches our king on its home rank, look for
+  a pawn one move from promotion. Try a king capture if the evidence
+  is strong enough. If promotion could also take a rook or queen,
+  another defender may answer when the king cannot.
+- A hidden bishop or queen can give the same check. The king attempt
+  can cost a retry and another defender may be lost. See the
+  [decision rule and limits](docs/paper-guide.md#wild-16-promotion-defense-in-1617).
+- No changes to Berkeley, Cincinnati, double checks, pawn notices,
+  time budgets, fallback, dependencies or saved beliefs.
+
 ## 1.6.16 — Berkeley pawn retries
 
 - With just our king and pawns left, the first move after a quiet

@@ -608,6 +608,43 @@ advance or itself be refused. The [planner tests](../tests/test_planning.py)
 pair two indistinguishable quiet replies with opposite outcomes for
 the same pawn capture.
 
+## Wild 16 promotion defense in 1.6.17
+
+A single diagonal check against a king on its home rank has just
+one possible adjacent source. An opposing pawn there could promote
+next turn. A bishop or queen farther down that same line could also
+be checking. In that case a king step onto the adjacent square must
+fail because it stays on the checking line.
+
+[Favini, §4.3.2](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+discusses the ambiguity of a diagonal check and the checked king’s
+point of view. The [planner](../src/darkboard_mcts/planning.py) uses
+the separate pawn and piece estimates from
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+for a [short-term priority](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf).
+These thresholds and the response order are local choices.
+
+- Keep the search’s first evasion if it already targets the adjacent
+  square. Also keep the usual order if the referee announces a pawn
+  try for us or a capture on a different square.
+- Try the king capture when the estimated pawn probability is at
+  least one half. If that pawn could also take a rook or queen on
+  promotion, allow the attempt when pawn and piece probability sum
+  to at least one half and the pawn is at least as likely as a piece.
+  A rook or queen already moving out of the fork in the leading
+  evasion does not count toward that risk.
+- If the king step is unavailable and that major piece is at risk,
+  try the least valuable remaining defender that can reach the
+  adjacent square. Keep search order for equal values and retain
+  every other evasion.
+
+The king attempt can cost a refusal and a fresh search. The other
+defender may be pinned, its path may be blocked or it may be lost
+after the capture. A refused king step alone cannot distinguish a
+guarded pawn from a distant slider. The [planner tests](../tests/test_planning.py)
+pair these cases and include a position where a queen must stop a
+promotion mate.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

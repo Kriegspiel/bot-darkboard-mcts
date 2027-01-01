@@ -60,6 +60,8 @@ def apply_priority_plan(
         # The announcement identifies a line, not the checker's square. Retain
         # both directions and all fallback attempts if a probe is rejected.
         result = tuple(sorted(actions, key=lambda uci: not _can_evade(board, king, moves[uci], event.checks)))
+        if belief.ruleset == "wild16" and not event.minimum_pawn_tries:
+            result = _promotion_defense(belief, board, king, event, result, moves)
         return actions if deadline is not None and time.monotonic() >= deadline else result
 
     if actions[0] not in scores:
@@ -583,6 +585,47 @@ def _pawn_priority(
 def _first(actions: tuple[str, ...], uci: str) -> tuple[str, ...]:
     index = actions.index(uci)
     return (uci, *actions[:index], *actions[index + 1 :])
+
+
+def _promotion_defense(
+    belief: BeliefState,
+    board: chess.Board,
+    king: int,
+    event: RefereeEvent,
+    actions: tuple[str, ...],
+    moves: dict[str, chess.Move],
+) -> tuple[str, ...]:
+    """On the back rank, a diagonal check has just one adjacent source."""
+    if chess.square_rank(king) != (0 if belief.color else 7) or event.checks not in (
+        ("CHECK_LONG_DIAGONAL",), ("CHECK_SHORT_DIAGONAL",),
+    ):
+        return actions
+    for target in chess.scan_forward(chess.BB_PAWN_ATTACKS[belief.color][king] & ~board.occupied):
+        if check_direction(target, king) != event.checks[0]:
+            continue
+        lead = moves[actions[0]]
+        if event.capture_square not in (None, target) or lead.to_square == target:
+            return actions
+        pawn, piece = belief.opponent_pawns[target], belief.opponent_pieces[target]
+        # An evasion by the threatened major already moves it out of the fork.
+        majors = (board.rooks | board.queens) & ~chess.BB_SQUARES[lead.from_square]
+        fork = chess.BB_PAWN_ATTACKS[not belief.color][target] & majors
+        if pawn < 0.5 and not (fork and pawn >= piece and pawn + piece >= 0.5):
+            return actions
+
+        # A distant slider would make the king step illegal. Only risk
+        # another defender if promotion could also take a major piece.
+        step = chess.Move(king, target).uci()
+        if step in moves:
+            return _first(actions, step)
+        if fork:
+            defenders = (uci for uci in actions if moves[uci].to_square == target)
+            choice = min(
+                defenders, key=lambda uci: PIECE_VALUES[board.piece_type_at(moves[uci].from_square)], default=None
+            )
+            if choice:
+                return _first(actions, choice)
+    return actions
 
 
 def _can_evade(board: chess.Board, king: int, move: chess.Move, checks: tuple[str, ...]) -> bool:
