@@ -853,3 +853,112 @@ def test_wild16_private_retries_can_find_a_knight_covering_the_recapture():
         view = after_attempt(view, attempt, reply)
     else:
         pytest.fail("No pawn capture was found")
+
+
+def _cincinnati_threat(color=chess.WHITE, *, piece=chess.QUEEN):
+    board = chess.Board("8/8/8/8/8/3Q4/P7/4K3 w - - 0 1")
+    board.set_piece_at(chess.D3, chess.Piece(piece, chess.WHITE))
+    actions = ("a2a3", "d3f3", "d3d2", "d3d1")
+    if not color:
+        board = board.mirror()
+        actions = ("a7a6", "d6f6", "d6d7", "d6d8")
+    target = chess.E4 if color else chess.E5
+    log = (
+        {"actor": "self", "next_turn_has_pawn_capture": True},
+        {"actor": "opponent", "capture_square": chess.square_name(target), "next_turn_has_pawn_capture": False},
+    )
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="cincinnati", referee_log=log, ply=19,
+        opponent_pawns=tuple(0.3 if sq == target else 0.0 for sq in chess.SQUARES),
+    )
+    # Only the quiet lead is in the formation shortlist.
+    scores = _scores(view)
+    scores[actions[0]] = ActionScore(actions[0], 100)
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+@pytest.mark.parametrize("piece", [chess.QUEEN, chess.ROOK])
+def test_cincinnati_pawn_threat_moves_the_major_off_both_diagonals(color, piece):
+    view, scores = _cincinnati_threat(color, piece=piece)
+    lead, attacked, escape, other = view.legal_actions
+    assert _plan(view, scores) == (escape, lead, attacked, other)
+    retry = after_attempt(view, escape, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
+    assert _plan(retry, scores) == (lead, attacked, other)
+
+
+def test_cincinnati_pawn_threat_requires_fresh_opponent_notice_and_pawn_support():
+    view, scores = _cincinnati_threat()
+    own, capture = view.referee_log
+    for history in (
+        (capture,),
+        ({"actor": "self", "next_turn_has_pawn_capture": False}, capture),
+        (own, {"actor": "opponent"}, {"actor": "self"}, capture),
+        (own, {"actor": "opponent", "kind": "status", "message": "No pawn captures"}, capture),
+        (own, {**capture, "next_turn_has_pawn_capture": True}),
+    ):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    assert _plan(replace(view, opponent_pawns=(0.0,) * 64), scores) == view.legal_actions
+    for ruleset in ("berkeley", "wild16"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+
+
+def test_cincinnati_pawn_threat_respects_tactics_and_requires_a_visited_escape():
+    view, scores = _cincinnati_threat()
+    lead, attacked, escape, other = view.legal_actions
+    scores.pop(other)
+    for change in ({"legal_probability": 0.49}, {"exposed_piece_capture_probability": 0.5}):
+        assert _plan(view, {**scores, escape: replace(scores[escape], **change)}) == view.legal_actions
+    for change in ({"check_probability": 0.5}, {"capture_probability": 0.5}):
+        assert _plan(view, {**scores, lead: replace(scores[lead], **change)}) == view.legal_actions
+    assert _plan(view, scores, deadline=0.0) == view.legal_actions
+    scores.pop(escape)
+    assert _plan(view, scores) == view.legal_actions
+
+
+def test_cincinnati_pawn_threat_after_en_passant_uses_the_passed_square():
+    from kriegspiel.game import KriegspielGame
+    from kriegspiel.move import KriegspielMove, QuestionAnnouncement
+
+    game = KriegspielGame(ruleset="cincinnati")
+    for uci in "d2d4 f7f5 d1d2 f5f4 f2f3 a7a6 e2e4 f4e3".split():
+        answer = game.ask_for(KriegspielMove(QuestionAnnouncement.COMMON, chess.Move.from_uci(uci)))
+        assert answer.move_done
+        if uci == "e2e4":
+            assert answer.next_turn_has_pawn_capture is True
+    assert answer.capture_at_square == chess.E4 and answer.next_turn_has_pawn_capture is False
+
+    # The victim is on e4. The pawn could now be on e3, attacking d2 and f2.
+    view = _position("8/8/8/8/3P4/5P2/PPPQ2PP/RNB1KBNR", "b1c3", "d2e3", "d2f2", "d2d1")
+    pushed = {"kind": "move", "move_uci": "e2e4"}
+    history = (
+        {"white": [pushed], "black": [
+            {"kind": "status", "message": "Has pawn capture"},
+            {"kind": "move", "message": "Pawn captured at e4"},
+        ]},
+        {"white": [{"kind": "status", "message": "No pawn captures"}]},
+    )
+    view = replace(
+        view, ruleset="cincinnati", referee_turns=history,
+        opponent_pawns=tuple(0.1 if sq in (chess.E3, chess.E4) else 0.0 for sq in chess.SQUARES),
+    )
+    scores = _scores(view)
+    scores["b1c3"] = ActionScore("b1c3", 100)
+    assert _plan(view, scores) == ("d2d1", "b1c3", "d2e3", "d2f2")
+    # Check both choices on the full board only after choosing from the view.
+    for uci, target in (("b1c3", chess.D2), ("d2d1", chess.D1)):
+        board = game._board.copy(stack=False)
+        board.push_uci(uci)
+        assert board.is_attacked_by(chess.BLACK, target) == (target == chess.D2)
+    no_jump = ({**history[0], "white": [{**pushed, "move_uci": "e3e4"}]}, history[1])
+    assert _plan(replace(view, referee_turns=no_jump), scores) == view.legal_actions
+
+
+def test_cincinnati_pawn_threat_keeps_a_recapture_and_discards_an_expired_plan(monkeypatch):
+    view, scores = _cincinnati_threat()
+    capture = "d3e4"
+    recapture = replace(view, legal_actions=(*view.legal_actions, capture))
+    assert _plan(recapture, {**scores, capture: ActionScore(capture, 90, capture_probability=1)})[0] == capture
+    clock = iter((0.0, 1.0))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(clock))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
