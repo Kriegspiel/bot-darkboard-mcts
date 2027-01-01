@@ -675,6 +675,48 @@ mate or an extra refusal on an individual turn. See the
 [geometry tests](../tests/test_outcome_model.py) and
 [search tests](../tests/test_mcts.py).
 
+## Berkeley checks with two queens in 1.6.19
+
+[Favini, §4.5.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+looks for isolated king locations with no adjacent escape in sparse
+endings. [Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give short tactical goals priority over formations. The following
+two-queen pattern and thresholds are local choices.
+
+Suppose White has a king on a5 and queens on b2 and c3. Qg7 advances
+the front queen along the diagonal. If accepted, it must have cleared
+the whole line back to b2. The queens defend each other. With a black
+king on h7 and pawn on e7, Qg7 is mate. With the king on h5, the same
+move misses. A knight on e6 instead of the pawn could take the queen.
+
+After a quiet reply, the [planner](../src/darkboard_mcts/planning.py)
+considers this pattern when the opponent has a king and one other
+man. Existing check evasions, pawn notices, promotion priorities and
+ladder checks come first. Skip the pattern if the search leader is a
+promotion or has at least a 50% chance of capture.
+
+- Consider visited queen moves with a positive check estimate and at
+  least a 50% chance of acceptance. The rear queen must start immediately
+  behind the front one. For a king straight ahead, require a possible
+  capture on arrival to remove the piece that shielded it.
+- Count only adjacent king locations where the checking queen itself
+  covers all neighboring squares. Keep the existing
+  [king escape test](../src/darkboard_mcts/king_endgame.py) for possible
+  stalemate or a king able to take an undefended major piece.
+- Estimate attacks on the landing square after clearing the route,
+  following [Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+  Exclude the king from this count. Require more probability on trapped
+  king locations than expected attacks by the other man.
+- Rank the surviving moves by that probability times estimated acceptance.
+  Defer to the usual planner if its leading rook or queen move has at
+  least as much estimated mating potential after the same discount.
+
+This is a ranking heuristic. Even a small estimated chance of mate may
+change the first attempt. The king estimate can be wrong, the other man
+can intervene and a refusal is public in Berkeley. The
+[tests](../tests/test_planning.py) include different hidden kings for the
+same view, possible defenders, retries and deadline expiry.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

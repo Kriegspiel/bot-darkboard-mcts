@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.19 — Berkeley checks with two queens
+
+- When the opponent has a king and one other man, consider a close
+  queen check after a quiet reply. If two queens start side by side
+  on the same line, advancing the front one can seal every escape
+  while keeping both queens defended.
+- A hidden defender can still take a queen. The king may be elsewhere
+  and a refused attempt can cost time. See the
+  [decision rule and limits](docs/paper-guide.md#berkeley-checks-with-two-queens-in-1619).
+- Cincinnati, Wild 16, check evasions, promotion priorities, time
+  budgets, fallback, dependencies and saved beliefs are unchanged.
+
 ## 1.6.18 — Checks after a retreat
 
 - In all three variants, a rook, bishop or queen no longer earns
