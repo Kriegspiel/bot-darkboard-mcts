@@ -111,7 +111,9 @@ def apply_priority_plan(
         if not priority and not (event and event.capture_square is not None):
             priority = _ladder_check(belief, board, moves, scores)
             if not priority and event:
-                priority = _queen_battery(belief, board, moves, scores)
+                priority = _queen_battery(belief, board, moves, scores) or _supported_contact(
+                    belief, board, moves, scores
+                )
         if not priority and event and event.capture_square is None and board.occupied == board.kings | board.pawns:
             priority = _pawn_retry_alternative(belief, board, event, moves, scores)
     elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
@@ -421,6 +423,57 @@ def _queen_battery(
     if choice and choice != first and board.piece_type_at(lead.from_square) in (chess.ROOK, chess.QUEEN):
         if mating_net_mass(belief, board, lead) * scores[first].legal_probability >= best:
             return None
+    return choice
+
+
+def _supported_contact(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """Try a protected contact net when the king estimate has a single square."""
+    if not board.queens:
+        return None
+    kings = [sq for sq, mass in enumerate(belief.opponent_king) if mass > 0]
+    if len(kings) != 1:
+        return None
+    king = kings[0]
+    first = next(iter(moves))
+    lead = moves[first]
+    if lead.promotion or scores[first].capture_probability >= 0.5:
+        return None
+    if board.piece_type_at(lead.from_square) in (chess.ROOK, chess.QUEEN) and mating_net_mass(belief, board, lead):
+        return None
+
+    best = 0.5
+    choice = None
+    for uci, move in moves.items():
+        source, target = move.from_square, move.to_square
+        # Rank or file contact leaves at most two flights for other pieces to cover.
+        if board.piece_type_at(source) != chess.QUEEN or chess.square_manhattan_distance(target, king) != 1:
+            continue
+        score = scores.get(uci)
+        if not score or score.legal_probability <= best or score.check_probability < 0.5:
+            continue
+        if not score.capture_probability and chess.ray(source, target) & chess.BB_SQUARES[king]:
+            continue
+        # A successful move clears its own path. A defender using only those
+        # squares cannot be screened when the king tries to take the checker.
+        after = project_move(board, move)
+        cleared = chess.between(source, target) | chess.BB_SQUARES[source]
+        # Our king cannot recapture on a square under further attack.
+        defenders = after.attackers_mask(belief.color, target) & ~after.kings
+        if not any(not chess.between(sq, target) & ~cleared for sq in chess.scan_forward(defenders)):
+            continue
+        if not mating_net_mass(belief, board, move):
+            continue
+        # Count only non-king attackers. They can still take the queen.
+        conditioned = cleared_path(belief, board, move)
+        risk = control_at(conditioned, after, target) - conditioned.opponent_king[king]
+        value = score.legal_probability * (1.0 - risk)
+        if value > best:
+            best, choice = value, uci
     return choice
 
 

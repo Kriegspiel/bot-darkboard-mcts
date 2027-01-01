@@ -790,6 +790,49 @@ recapture. A rejection still costs time. [Tests](../tests/test_planning.py)
 cover both colors, alternative promotions, hidden protection, tactical
 priorities, refusals and deadlines.
 
+## Berkeley queen contact checks in 1.6.22
+
+[Favini, §4.5.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+looks for isolated kings in stalemate detection with at most two other
+enemy men. The [planner](../src/darkboard_mcts/planning.py) uses the
+same escape question for a different purpose. It looks for an immediate
+checking move when the estimated king distribution has a single square,
+even if the opponent has more material. This local extension follows
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+in giving a short tactical goal priority over a formation.
+
+For example, suppose White has a king on a1 and queens on b5 and b6.
+The estimate puts the opposing king on c8. Qa6+ from b6 leaves c7
+available. Qb8+ instead seals that escape. If the referee accepts Qb8,
+the rear queen has a clear line to b8. It also covers d7 if c6 is
+empty. With a black king on c8 and pawns on g6 and h7, Qb8 is mate.
+A hidden knight on a6 could take the checking queen.
+
+After a quiet reply, keep existing promotion, ladder and two-queen
+priorities. Leave a leading promotion, likely capture or projected
+rook or queen mating net in place. Otherwise apply these local rules.
+
+- Consider a visited queen check on the square immediately beside the
+  estimated king along a rank or file. This leaves at most two escape
+  squares for other pieces to cover. Require a check estimate of at
+  least one half. On the queen's own line a possible capture must
+  account for the piece shielding the king.
+- Require another friendly man besides the king to guard the queen
+  directly or along squares cleared by the move. A king could be
+  unable to recapture on an attacked square. The projected position
+  must also leave the estimated king no legal flight.
+- Estimate the number of other enemy attackers on the landing square
+  after clearing the route, following
+  [Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+  Multiply the acceptance estimate by one minus that count. Choose the
+  highest score above one half, breaking ties in search order. This
+  score can be negative and is only a ranking heuristic.
+
+A single estimated square can be wrong. Hidden defenders can take the
+queen or interrupt control of a flight. A public refusal costs time.
+The [tests](../tests/test_planning.py) cover both colors, alternate
+hidden defenders, uncertain support, retries and the search deadline.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
