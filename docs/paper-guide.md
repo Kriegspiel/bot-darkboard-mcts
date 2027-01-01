@@ -459,6 +459,44 @@ The bot can miss a valuable capture or move a major onto an attacked
 square. [Tests](../tests/test_planning.py) cover both colors, rook and
 queen threats, notice timing, retries and the example above.
 
+## Berkeley bishop retreats in 1.6.13
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+use checks and captures to identify short-term priorities.
+[Ciancarini and Favini, §3.1](https://ijcai.org/proceedings/2007/0394.pdf)
+consider a pawn attack on a newly moved man. Berkeley gives no pawn
+notice. Our local rule uses a diagonal check and the opponent’s quiet
+reply to recognize a possible pawn attack on the checking bishop.
+
+After 1. Nf3 e6 2. d3 Bb4+, White can answer with c3 or Nc3.
+Black hears the same reply either way. The pawn on c3 could take the
+bishop after 3...Nc6. The knight on c3 could not. Black can play
+3...Bf8 along the path the bishop just crossed.
+
+The [planner](../src/darkboard_mcts/planning.py) considers this response
+after a single diagonal check by a possible bishop checker. An adjacent
+square must have positive pawn probability, permit a quiet pawn advance
+and lie between the bishop and a possible king square. Require more
+than half the king estimate beyond such a block on the announced
+diagonal, with no friendly piece in the way. This measures support
+for the geometry. The chance of a pawn block itself can be much lower.
+
+The reverse move must be available and visited, with at least 50%
+estimated legality and less than 50% estimated exposure. Its route
+must avoid the possible blocking square. The last move established
+that this route was clear before the reply. The path and control
+estimates follow [Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf).
+The thresholds and choice to retrace the path are local assumptions.
+
+Keep other tactical priorities, likely checks and likely captures
+ahead of this retreat. If the search already moves that bishop, keep
+its choice. The rule applies only before our first refusal. Moving
+back can waste development, leave another piece exposed or miss a
+capture when the king has moved or another piece has blocked.
+[Planner tests](../tests/test_planning.py) cover both colors and both
+diagonals. [Referee tests](../tests/test_variant_beliefs.py) exercise
+the two replies above.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

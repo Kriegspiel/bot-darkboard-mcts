@@ -414,3 +414,45 @@ def test_berkeley_search_probes_the_less_exposed_promotion_before_pushing(line, 
     reply = attempt(capture)
     assert reply.move_done and reply.capture_at_square == chess.parse_square(capture[2:4])
     assert reply.captured_piece_announcement is None
+
+
+@pytest.mark.parametrize("block", ["c2c3", "b1c3"])
+def test_berkeley_bishop_retreat_uses_only_the_quiet_referee_reply(block):
+    from darkboard_mcts.local_benchmark import _attempt_move, _move_record, _state_payload
+
+    game = KriegspielGame(ruleset="berkeley")
+    records = []
+    snapshot = None
+
+    def black_view():
+        state = _state_payload(
+            game, game_code="test", viewer_color="black", state="active",
+            move_number=len(records) + 1, move_records=records,
+        )
+        state["rule_variant"] = "berkeley"
+        return restore_belief_snapshot(BeliefState.from_api_state(state), snapshot)
+
+    # After 1. Nf3 e6 2. d3 Bb4+, c3 and Nc3 sound the same to Black.
+    for ply, uci in enumerate(("g1f3", "e7e6", "d2d3", "f8b4", block), 1):
+        color = chess.COLOR_NAMES[game.turn]
+        if color == "black":
+            view = black_view()
+        reply = _attempt_move(game, uci)
+        assert reply["move_done"]
+        records.append(_move_record(ply=ply, color=color, uci=uci, result=reply))
+        if color == "black":
+            snapshot = serialize_belief(after_attempt(view, uci, reply))
+
+    view = black_view()
+    events = referee_events(view)
+    assert events[-2].checks == ("CHECK_LONG_DIAGONAL",)
+    assert events[-1].uci is None and not events[-1].checks and events[-1].capture_square is None
+    assert not chess.Board(view.visible_fen).occupied_co[chess.WHITE]
+    result = search(view, config=MCTSConfig(max_iterations=128, time_budget_seconds=3))
+    assert result.actions[0] == "b4f8"
+    assert result.root.children["b8c6"].visits > result.root.children["b4f8"].visits
+    # Only the local grader can distinguish the actual blocker.
+    board = game._board.copy(stack=False)
+    board.push_uci("b8c6")
+    assert board.is_legal(chess.Move.from_uci("c3b4")) == (block == "c2c3")
+    assert _attempt_move(game, result.actions[0])["move_done"]
