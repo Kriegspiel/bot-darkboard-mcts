@@ -962,3 +962,76 @@ def test_cincinnati_pawn_threat_keeps_a_recapture_and_discards_an_expired_plan(m
     clock = iter((0.0, 1.0))
     monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(clock))
     assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def _berkeley_bishop(color=chess.WHITE, *, short=False):
+    board = chess.Board("8/8/8/8/8/8/P7/4K3 w - - 0 1")
+    start, bishop, block, king = (chess.C1, chess.G5, chess.F6, chess.E7) if short else (
+        chess.F1, chess.B5, chess.C6, chess.E8,
+    )
+    if not color:
+        board = board.mirror()
+        start, bishop, block, king = map(chess.square_mirror, (start, bishop, block, king))
+    board.set_piece_at(bishop, chess.Piece(chess.BISHOP, color))
+    actions = ("a2a3" if color else "a7a6", chess.Move(bishop, block).uci(), chess.Move(bishop, start).uci())
+    check = {
+        "actor": "self", "move_uci": chess.Move(start, bishop).uci(),
+        "checks": ["CHECK_SHORT_DIAGONAL" if short else "CHECK_LONG_DIAGONAL"],
+    }
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="berkeley", ply=15,
+        referee_log=(check, {"actor": "opponent", "move_done": False}, {"actor": "opponent"}),
+        opponent_king=tuple(float(sq == king) for sq in chess.SQUARES),
+        opponent_pawns=tuple(0.1 if sq == block else 0 for sq in chess.SQUARES),
+    )
+    scores = _scores(view)
+    scores[actions[0]] = ActionScore(actions[0], 100)
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+@pytest.mark.parametrize("short", [False, True])
+def test_berkeley_bishop_returns_along_its_path_after_a_possible_pawn_block(color, short):
+    view, scores = _berkeley_bishop(color, short=short)
+    quiet, probe, retreat = view.legal_actions
+    assert _plan(view, scores) == (retreat, quiet, probe)
+    # Public refusals before the opponent's answer are fine. Once our
+    # own first attempt fails, trust the ordinary retry ranking.
+    retry = after_attempt(view, probe, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
+    assert _plan(retry, scores) == (quiet, retreat)
+
+
+def test_berkeley_bishop_needs_recent_check_and_majority_support_on_the_announced_diagonal():
+    view, scores = _berkeley_bishop()
+    check, _, answer = view.referee_log
+    for history in (
+        (answer,),
+        (check, {**answer, "capture_square": "a4"}),
+        (check, answer, {"actor": "self", "move_uci": "e2e3"}, answer),
+        ({**check, "checks": ["CHECK_SHORT_DIAGONAL"]}, answer),
+        ({**check, "move_uci": "bad"}, answer),
+    ):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    tied = tuple(0.5 if sq in (chess.E8, chess.F8) else 0 for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_king=tied), scores) == view.legal_actions
+    assert _plan(replace(view, opponent_pawns=(0.0,) * 64), scores) == view.legal_actions
+    for square in (chess.C7, chess.D7):
+        board = chess.Board(view.visible_fen)
+        board.set_piece_at(square, chess.Piece(chess.KNIGHT, chess.WHITE))
+        assert _plan(replace(view, visible_fen=board.fen()), scores) == view.legal_actions
+    for variant in ("wild16", "cincinnati"):
+        assert _plan(replace(view, ruleset=variant), scores) == view.legal_actions
+
+
+def test_berkeley_bishop_retreat_respects_tactics_visited_scores_and_deadline(monkeypatch):
+    view, scores = _berkeley_bishop()
+    lead, probe, retreat = view.legal_actions
+    for change in ({"capture_probability": 0.5}, {"check_probability": 0.5}):
+        assert _plan(view, {**scores, lead: replace(scores[lead], **change)}) == view.legal_actions
+    for change in ({"legal_probability": 0.49}, {"exposed_piece_capture_probability": 0.5}):
+        assert _plan(view, {**scores, retreat: replace(scores[retreat], **change)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead], probe: scores[probe]}) == view.legal_actions
+    assert _plan(replace(view, legal_actions=(lead, probe)), scores) == (lead, probe)
+    ticks = iter((0.0, 1.0))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1.0))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions

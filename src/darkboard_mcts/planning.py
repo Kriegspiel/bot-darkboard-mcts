@@ -113,6 +113,11 @@ def apply_priority_plan(
         if escape:
             return actions if deadline is not None and time.monotonic() >= deadline else _first(actions, escape)
 
+    if belief.ruleset == "berkeley" and board.bishops and event and event.capture_square is None:
+        retreat = _bishop_retreat(belief, board, moves, scores)
+        if retreat:
+            return actions if deadline is not None and time.monotonic() >= deadline else _first(actions, retreat)
+
     shortlist = [uci for uci in candidates if scores[uci].legal_probability >= 0.5][:_MAX_CANDIDATES]
     if len(shortlist) < 2 or shortlist[0] != actions[0]:
         return actions
@@ -165,6 +170,61 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _bishop_retreat(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """A pawn blocking a diagonal check can attack the bishop on the next turn."""
+    events = referee_events(belief)
+    if not events or not events[-1].move_done or events[-1].ours is not False:
+        return None  # Berkeley announces refusals. Only intervene on the first attempt.
+    check = next((e for e in reversed(events[:-1]) if e.move_done), None)
+    if not check or not check.ours or not check.uci or check.checks not in (
+        ("CHECK_LONG_DIAGONAL",), ("CHECK_SHORT_DIAGONAL",),
+    ):
+        return None
+    try:
+        previous = chess.Move.from_uci(check.uci)
+    except ValueError:
+        return None
+    bishop = previous.to_square
+    if board.piece_type_at(bishop) != chess.BISHOP or next(iter(moves.values())).from_square == bishop:
+        return None
+    # Retrace the path known to be clear before the opponent's reply.
+    retreat = chess.Move(bishop, previous.from_square).uci()
+    score = scores.get(retreat)
+    if (
+        retreat not in moves or not score
+        or score.legal_probability < 0.5
+        or score.exposed_piece_capture_probability >= 0.5
+    ):
+        return None
+
+    # The king may have moved instead. Require a majority of its estimate
+    # beyond a possible pawn block on the announced diagonal.
+    blockers = 0
+    for square in chess.scan_forward(chess.BB_PAWN_ATTACKS[belief.color][bishop] & ~board.occupied):
+        # A quiet pawn move needs the square one step behind the blocker
+        # open, even for a double push. A pawn cannot start on a back rank.
+        origin = square + (8 if belief.color else -8)
+        if 8 <= origin < 56 and not board.piece_at(origin) and belief.opponent_pawns[square] > 0:
+            blockers |= chess.BB_SQUARES[square]
+    path = chess.between(bishop, previous.from_square) | chess.BB_SQUARES[previous.from_square]
+    if not blockers or path & blockers:
+        return None
+    support = sum(
+        mass
+        for king, mass in enumerate(belief.opponent_king)
+        if mass
+        and chess.between(bishop, king) & blockers
+        and not chess.between(bishop, king) & board.occupied
+        and check_direction(bishop, king) == check.checks[0]
+    )
+    return retreat if support > 0.5 else None
 
 
 def _major_escape(

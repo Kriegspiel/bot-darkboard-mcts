@@ -1,5 +1,16 @@
 # Release Notes
 
+## 1.6.13 — Berkeley bishop retreats
+
+- After a diagonal check and a quiet answer, consider whether a
+  blocking pawn might attack the bishop. Before making another
+  quiet move, the bot can now return the bishop along its last path.
+- The king may have moved or a different piece may have blocked.
+  Retreating can waste a turn or leave another piece exposed.
+  See the [decision rule and limits](docs/paper-guide.md#berkeley-bishop-retreats-in-1613).
+- Keep tactical priorities, ordinary retries and the static fallback.
+  No changes to Cincinnati, Wild 16, clocks, dependencies or checkpoints.
+
 ## 1.6.12 — Cincinnati pawn threats
 
 - When an opponent receives a pawn capture notice and then captures,
