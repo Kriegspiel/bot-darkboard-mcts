@@ -1035,3 +1035,113 @@ def test_berkeley_bishop_retreat_respects_tactics_visited_scores_and_deadline(mo
     ticks = iter((0.0, 1.0))
     monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1.0))
     assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def _wild16_contact(color=chess.WHITE):
+    board = chess.Board("8/8/8/8/2Q5/8/P7/5R1K w - - 0 1")
+    actions = ("a2a3", "f1f3", "c4f7")
+    if not color:
+        board = board.mirror()
+        actions = ("a7a6", "f8f6", "c5f2")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="wild16", ply=31,
+        referee_log=({"actor": "opponent"}, {"actor": "self", "kind": "status", "next_turn_pawn_tries": 0}),
+        opponent_king=tuple({chess.F8: 0.125, chess.B8: 0.875}.get(sq, 0.0) for sq in squares),
+        opponent_pawns=tuple({chess.F7: 0.5, chess.F5: 0.25, chess.B6: 0.25}.get(sq, 0.0) for sq in squares),
+    )
+    lead, _, contact = actions
+    scores = _scores(view)
+    scores[lead] = ActionScore(lead, 260)
+    scores[contact] = ActionScore(contact, 60, legal_probability=0.8, capture_probability=0.5, check_probability=0.3)
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_rook_contact_can_finish_against_a_secondary_king_estimate(color):
+    view, scores = _wild16_contact(color)
+    lead, retry, contact = view.legal_actions
+    assert _plan(view, scores) == (contact, lead, retry)
+
+    # The same player board can conceal another blocker on the rook file.
+    board = chess.Board("5k2/5p2/8/8/2Q5/8/P7/5R1K w - - 0 1")
+    if not color:
+        board = board.mirror()
+    assert board.is_valid()
+    board.push_uci(contact)
+    assert board.is_checkmate()
+    board.pop()
+    board.set_piece_at(chess.F5 if color else chess.F4, chess.Piece(chess.KNIGHT, not color))
+    board.push_uci(contact)
+    assert board.is_check() and board.is_legal(chess.Move.from_uci("f8f7" if color else "f1f2"))
+
+
+def test_wild16_rook_contact_needs_probable_support_and_a_removable_file_blocker():
+    view, scores = _wild16_contact()
+    lead, _, contact = view.legal_actions
+    for change in ({"legal_probability": 0.6}, {"capture_probability": 0.2}, {"score": 0}):
+        assert _plan(view, {**scores, contact: replace(scores[contact], **change)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead]}) == view.legal_actions
+    diffuse = tuple(0.05 if sq == chess.F8 else 0.95 if sq == chess.B8 else 0 for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_king=diffuse), scores) == view.legal_actions
+    for square, piece in ((chess.F5, chess.KNIGHT), (chess.F1, chess.BISHOP)):
+        board = chess.Board(view.visible_fen)
+        board.set_piece_at(square, chess.Piece(piece, chess.WHITE))
+        assert _plan(replace(view, visible_fen=board.fen()), scores) == view.legal_actions
+
+
+def test_wild16_rook_contact_can_use_rank_support_without_a_capture():
+    view, _ = _wild16_contact()
+    lead, contact = "c4c8", "c4f7"
+    view = replace(
+        view, visible_fen="8/R7/8/8/2Q5/8/P7/7K w - - 0 1", legal_actions=(lead, contact),
+        opponent_pawns=(0.0,) * 64,
+    )
+    scores = {
+        lead: ActionScore(lead, 300, check_probability=0.6),
+        contact: ActionScore(contact, 40, legal_probability=0.6),
+    }
+    assert _plan(view, scores) == (contact, lead)
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.F8, chess.Piece(chess.KING, chess.BLACK))
+    board.push_uci(contact)
+    assert board.is_checkmate()
+    blocker = tuple(0.4 if sq == chess.B7 else 0 for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_pawns=blocker), scores) == view.legal_actions
+
+
+@pytest.mark.parametrize(
+    ("fen", "contact"),
+    [("8/R1Q5/8/8/8/8/P7/7K", "c7f7"), ("8/2Q4R/8/8/8/8/P7/7K", "c7f7"), ("8/8/8/8/5Q2/8/P7/5R1K", "f4f7")],
+)
+def test_wild16_rook_contact_needs_two_distinct_lines(fen, contact):
+    view, _ = _wild16_contact()
+    view = replace(view, visible_fen=fen + " w - - 0 1", legal_actions=("a2a3", contact))
+    scores = {"a2a3": ActionScore("a2a3", 300), contact: ActionScore(contact, 40, capture_probability=0.5)}
+    assert _plan(view, scores) == view.legal_actions
+
+
+def test_wild16_rook_contact_preserves_other_priorities_retries_and_deadline(monkeypatch):
+    view, scores = _wild16_contact()
+    lead, retry, contact = view.legal_actions
+    for event in ({"capture_square": "a5"}, {"next_turn_pawn_tries": 1}):
+        log = ({"actor": "opponent", **event},)
+        assert _plan(replace(view, referee_log=log), scores) == view.legal_actions
+    for variant in ("berkeley", "cincinnati"):
+        assert _plan(replace(view, ruleset=variant), scores) == view.legal_actions
+    assert _plan(view, {**scores, lead: replace(scores[lead], capture_probability=0.5)}) == view.legal_actions
+    rejected = after_attempt(view, retry, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
+    assert _plan(rejected, scores) == (lead, contact)
+    ticks = iter((0, 1))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks, 1))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def test_wild16_rook_contact_leaves_leading_promotion_alone():
+    view, scores = _wild16_contact()
+    _, retry, contact = view.legal_actions
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.A7, chess.Piece(chess.PAWN, chess.WHITE))
+    view = replace(view, visible_fen=board.fen(), legal_actions=("a7a8q", retry, contact))
+    scores["a7a8q"] = ActionScore("a7a8q", 900)
+    assert _plan(view, scores) == view.legal_actions

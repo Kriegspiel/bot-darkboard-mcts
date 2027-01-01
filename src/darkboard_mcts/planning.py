@@ -16,7 +16,7 @@ from darkboard_mcts.evidence import (
     referee_events,
 )
 from darkboard_mcts.king_endgame import mating_net_mass
-from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, project_move
+from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, path_clear_probability, project_move
 from darkboard_mcts.strategy import defended_after, turn_memory
 
 
@@ -98,6 +98,8 @@ def apply_priority_plan(
             priority = _ladder_check(belief, board, moves, scores)
     elif belief.ruleset == "wild16" and not priority and not (event and event.capture_square is not None):
         priority = _mating_net(belief, board, moves, scores)
+        if not priority and event:
+            priority = _rook_contact(belief, board, moves, scores)
     if priority:
         if deadline is not None and time.monotonic() >= deadline:
             return actions
@@ -338,6 +340,55 @@ def _contact_check(
         # The net also rules out the enemy king taking an unsupported checker.
         if mating_net_mass(belief, board, move) > 0.5:
             return uci
+    return None
+
+
+def _rook_contact(
+    belief: BeliefState,
+    board: chess.Board,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """Look for a queen and rook converging on a back-rank king."""
+    lead = next(iter(moves))
+    if not board.rooks or not board.queens or moves[lead].promotion or scores[lead].capture_probability >= 0.5:
+        return None
+
+    rank = chess.BB_RANK_7 if belief.color else chess.BB_RANK_2
+    best = 1 / 64
+    choice = None
+    for uci, move in moves.items():
+        source, target = move.from_square, move.to_square
+        if not rank & chess.BB_SQUARES[target] or not board.queens & chess.BB_SQUARES[source]:
+            continue
+        score = scores.get(uci)
+        king = target + (8 if belief.color else -8)
+        mass = belief.opponent_king[king]
+        if mass < 1 / 16 or score is None or score.score <= 0 or score.legal_probability < 0.5:
+            continue
+
+        # A queen directly in front of this king covers all its exits.
+        # A rook must still prevent the king from taking the queen.
+        rooks = board.attackers_mask(belief.color, target) & board.rooks
+        for rook in chess.scan_forward(rooks):
+            # Require two distinct lines. A hidden slider along a shared
+            # line could both cut off the rook and take the queen.
+            if chess.ray(rook, target) & chess.BB_SQUARES[source]:
+                continue
+            supported = score.legal_probability * path_clear_probability(belief, chess.between(rook, target))
+            if supported < 0.5:
+                continue
+            value = supported * mass
+            # On the king's file our slider would already give check unless
+            # something blocked it. The queen must remove that blocker.
+            if chess.BB_FILES[chess.square_file(target)] & (chess.BB_SQUARES[rook] | chess.BB_SQUARES[source]):
+                value *= score.capture_probability
+            if value > best:
+                best, choice = value, uci
+    if choice:
+        latest = next((e for e in reversed(referee_events(belief)) if not e.is_status), None)
+        if latest and latest.move_done and latest.ours is False:
+            return choice
     return None
 
 
