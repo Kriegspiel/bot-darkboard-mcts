@@ -1,5 +1,16 @@
 # Release Notes
 
+## 1.6.22 — Berkeley queen contact checks
+
+- When the king estimate points to one square, the planner can try a
+  protected queen check beside it on the same rank or file. Other
+  pieces can help close the escape squares.
+- A mistaken king estimate or hidden defender can cost a queen. A
+  refused attempt is public and costs time. See the
+  [decision rule and limits](docs/paper-guide.md#berkeley-queen-contact-checks-in-1622).
+- Cincinnati, Wild 16, check evasions, search limits, fallback,
+  dependencies and saved beliefs are unchanged.
+
 ## 1.6.21 — Cincinnati home-rank recaptures
 
 - After a loss on our own back rank, compare the immediate recapture

@@ -1818,3 +1818,133 @@ def test_cincinnati_castling_cannot_recapture_on_the_announced_square():
     scores = _scores(view)
     scores["e1g1"] = ActionScore("e1g1", -100, capture_probability=1, capture_value=360)
     assert _plan(view, scores) == view.legal_actions
+
+
+def _supported_contact_view(color=chess.WHITE):
+    board = chess.Board("8/8/1Q6/1Q6/8/8/8/K7 w - - 0 1")
+    actions = ("b6a6", "b6b8", "b6b7")
+    if not color:
+        board = board.mirror()
+        actions = ("b3a3", "b3b1", "b3b2")
+    squares = chess.SQUARES if color else chess.SQUARES_180
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="berkeley", ply=95,
+        material_summary={chess.COLOR_NAMES[not color]: {"pieces_remaining": 3}},
+        referee_log=({"actor": "opponent", "move_done": True},),
+        opponent_king=tuple(float(sq == chess.C8) for sq in squares),
+        opponent_pawns=tuple(float(sq in (chess.G6, chess.H7)) for sq in squares),
+    )
+    scores = {uci: ActionScore(uci, 100 - 100 * i, check_probability=1) for i, uci in enumerate(actions)}
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_berkeley_supported_contact_can_use_another_piece_to_cover_a_flight(color):
+    view, scores = _supported_contact_view(color)
+    lead, contact, retry = view.legal_actions
+    assert _plan(view, scores) == (contact, lead, retry)
+    assert _plan(after_attempt(view, contact, {"move_done": False}), scores) == (lead, retry)
+    # In the white position the rear queen both guards b8 and covers d7.
+    board = chess.Board("2k5/7p/1Q4p1/1Q6/8/8/8/K7 w - - 0 1")
+    if not color:
+        board = board.mirror()
+    assert board.is_valid()
+    board.push_uci(lead)
+    assert board.is_check() and not board.is_checkmate()
+    board.pop()
+    board.push_uci(contact)
+    assert board.is_checkmate()
+
+
+def test_berkeley_supported_contact_can_use_a_knight_but_a_hidden_piece_may_still_take():
+    view, scores = _supported_contact_view()
+    lead, contact, retry = view.legal_actions
+    view = replace(view, visible_fen="8/8/1QN5/8/8/8/8/K2R4 w - - 0 1")
+    assert _plan(view, scores) == (contact, lead, retry)
+    for hidden, mate in ((chess.G6, True), (chess.A6, False)):
+        board = chess.Board(view.visible_fen)
+        board.set_piece_at(chess.C8, chess.Piece(chess.KING, chess.BLACK))
+        board.set_piece_at(chess.H7, chess.Piece(chess.PAWN, chess.BLACK))
+        board.set_piece_at(hidden, chess.Piece(chess.KNIGHT, chess.BLACK))
+        assert board.is_valid()
+        board.push_uci(contact)
+        assert board.is_checkmate() == mate
+        if not mate:
+            assert chess.Move.from_uci("a6b8") in board.legal_moves
+
+
+@pytest.mark.parametrize(
+    "fen",
+    [
+        "8/K7/1Q6/8/8/8/8/3R4",  # Only the king guards b8.
+        "8/8/1Q6/8/1Q6/8/8/K2R4",  # Acceptance leaves b5 unverified.
+        "8/8/1QN5/8/8/8/8/K7",  # The king can escape to d7.
+    ],
+)
+def test_berkeley_supported_contact_needs_clear_support_and_a_complete_net(fen):
+    view, scores = _supported_contact_view()
+    assert _plan(replace(view, visible_fen=fen + " w - - 0 1"), scores) == view.legal_actions
+
+
+def test_berkeley_supported_contact_requires_one_king_square_and_orthogonal_contact():
+    view, scores = _supported_contact_view()
+    split = tuple(0.5 if sq in (chess.C8, chess.A8) else 0.0 for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_king=split), scores) == view.legal_actions
+    # Qb7 is also protected. A rook on d1 closes d7 and d8 for this diagonal check.
+    diagonal = replace(view, visible_fen="8/8/1Q6/1Q6/8/8/8/K2R4 w - - 0 1", legal_actions=("b6a6", "b6b7"))
+    assert _plan(diagonal, scores) == diagonal.legal_actions
+
+
+def test_berkeley_supported_contact_counts_only_nonking_attacks_after_clearing_the_path():
+    view, scores = _supported_contact_view()
+    lead, contact, retry = view.legal_actions
+    # Knights could attack from both a6 and d7. One uncertain attacker
+    # alone is insufficient, but the two expected contributions add up.
+    for sources, allowed in (((chess.A6,), True), ((chess.A6, chess.D7), False)):
+        danger = replace(
+            view,
+            opponent_pawns=(0.0,) * 64,
+            opponent_pieces=tuple(float(sq in sources) for sq in chess.SQUARES),
+        )
+        assert _plan(danger, scores) == ((contact, lead, retry) if allowed else view.legal_actions)
+    for change in ({"legal_probability": 0.5}, {"check_probability": 0.49}):
+        assert _plan(view, {**scores, contact: replace(scores[contact], **change)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead]}) == view.legal_actions
+    assert _plan(view, {**scores, lead: replace(scores[lead], capture_probability=0.5)}) == view.legal_actions
+
+
+def test_berkeley_supported_contact_on_the_same_line_requires_a_possible_capture():
+    view, scores = _supported_contact_view()
+    view = replace(
+        view, legal_actions=("b6a6", "b6b7"),
+        opponent_king=tuple(float(sq == chess.B8) for sq in chess.SQUARES),
+    )
+    assert _plan(view, scores) == view.legal_actions
+    scores["b6b7"] = replace(scores["b6b7"], capture_probability=1)
+    assert _plan(view, scores) == ("b6b7", "b6a6")
+
+
+def test_berkeley_supported_contact_preserves_earlier_tactics_variants_and_deadline(monkeypatch):
+    view, scores = _supported_contact_view()
+    for history in ((), ({"actor": "opponent", "move_done": True, "capture_square": "h6"},)):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    for ruleset in ("cincinnati", "wild16"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+    ticks = iter((0, 1))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def test_berkeley_supported_contact_keeps_a_projected_mating_check_in_front():
+    view, scores = _supported_contact_view()
+    view = replace(view, visible_fen="8/8/1Q6/1Q6/8/8/8/K2R4 w - - 0 1", legal_actions=("b6b7", "b6b8"))
+    assert _plan(view, scores) == view.legal_actions
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.C8, chess.Piece(chess.KING, chess.BLACK))
+    board.set_piece_at(chess.H7, chess.Piece(chess.PAWN, chess.BLACK))
+    board.set_piece_at(chess.G6, chess.Piece(chess.PAWN, chess.BLACK))
+    assert board.is_valid()
+    for uci in view.legal_actions:
+        board.push_uci(uci)
+        assert board.is_checkmate()
+        board.pop()
