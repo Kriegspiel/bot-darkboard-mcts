@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.16 — Berkeley pawn retries
+
+- With just our king and pawns left, the first move after a quiet
+  reply can now defer a recently refused pawn attempt. The planner
+  compares its chance of acceptance with the existing refusal cost
+  and looks for a more likely legal move.
+- Keep the pawn move available on a retry. An opponent may have
+  moved a blocker or offered a capture since the earlier refusal.
+  The alternative can cost another attempt or delay an advance.
+  See the [decision rule and limits](docs/paper-guide.md#berkeley-pawn-retries-in-1616).
+- No changes to Cincinnati, Wild 16, check evasions, promotion
+  priorities, time budgets, fallback, dependencies or saved beliefs.
+
 ## 1.6.15 — Cincinnati blocked pawn pushes
 
 - When only our king and pawns remain, a push onto the opposing

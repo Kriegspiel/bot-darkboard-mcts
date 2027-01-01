@@ -571,6 +571,43 @@ alternative can also be refused. The [planner tests](../tests/test_planning.py)
 cover both colors and [a referee test](../tests/test_variant_beliefs.py)
 shows how a capture can reopen the file.
 
+## Berkeley pawn retries in 1.6.16
+
+A rejected attempt returns the move to the same player. Approach C
+can therefore rank an unlikely pawn attempt first because of the good
+continuation after rejection. A refusal still costs time and Berkeley
+announces it. [Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+model clearance, pins and captures. [Favini, §§4.3.3–4.3.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+discusses how a refused push can reveal a blocker and how intervening
+play changes the evidence.
+
+The [planner](../src/darkboard_mcts/planning.py) uses that evidence
+for a short-term priority in the style of
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf).
+The following conditions are local choices.
+
+- Consider only the first attempt after a quiet reply with just our
+  king and pawns left. Preserve check evasions, pawn notices and
+  promotion priorities. Require a nonpromoting pawn move at the head
+  of the search ranking and a refusal on that route within the last
+  three opposing turns. The existing memory stops at a capture, our
+  pawn move, castling or an interruption in the reversible history.
+- Compare the expected refusal charge with the chance of acceptance
+  times the generic piece reward. With default weights, the charge
+  exceeds this reference when `90 × (1 − p) > 360 × p`, or `p < 0.20`.
+  The same generous reference applies to a straight advance, even
+  though it cannot capture. A queen can be worth more.
+- If the charge is higher, try the first other visited move in search
+  order with at least a one-half chance of acceptance. Keep the pawn
+  move available. A new refusal gives the retry search fresh evidence
+  and ends this priority for the turn.
+
+A blocker can leave, a pin can lift and an opposing piece can appear
+on the diagonal. A different attempt can miss that capture, delay an
+advance or itself be refused. The [planner tests](../tests/test_planning.py)
+pair two indistinguishable quiet replies with opposite outcomes for
+the same pawn capture.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
