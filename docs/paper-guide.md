@@ -420,6 +420,45 @@ zero search budget still uses the static ranking. [Tests](../tests/test_planning
 cover both colors, both defender types, the score boundaries, alternate
 rules and the opening above with the local referee.
 
+## Cincinnati pawn threats in 1.6.12
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give captures and announced pawn tries short-term priority.
+[Ciancarini and Favini, §3.1](https://ijcai.org/proceedings/2007/0394.pdf)
+describe the danger of an announced pawn try against a moved piece.
+Our local Cincinnati rule asks which of our other pieces could be
+attacked after a possible pawn capture.
+
+For example, play 1. d4 f5 2. Qd2 f4 3. f3 a6 4. e4. The referee
+announces a pawn capture for Black. After 4...fxe3 en passant, White
+hears that a pawn was taken on e4. Black could now have a pawn on e3,
+attacking the queen on d2. A move like Nc3 leaves the queen exposed.
+Qd1 takes it off the diagonal. The bot sees its own moves and referee
+messages throughout. Black’s play is shown here to explain the danger.
+
+The [evidence model](../src/darkboard_mcts/evidence.py) looks for the
+notice immediately before the opponent’s capture. The announced square
+and, after a double push, the passed square are possible pawn locations
+if they retain positive pawn probability. Exclude the promotion ranks.
+The [planner](../src/darkboard_mcts/planning.py) considers a queen or
+rook on an attacked diagonal before a quiet formation. Existing check
+evasions, pawn tries, tactical priorities, likely checks and likely
+captures come first. Leave the search lead alone if it already moves
+a threatened major.
+
+On the first attempt only, prefer the first visited escape in search
+order with at least 50% estimated legality and less than 50% estimated
+exposure. Avoid both pawn diagonals, possible landing squares and the
+reported capture square. The thresholds and first-attempt limit are
+local choices. A refusal gives fresh information and the bot returns
+to its usual search. An expired search still uses the existing fallback.
+
+A pawn capture may have been possible elsewhere. The actual capturer
+can be another piece, or a different attacker may cover the escape.
+The bot can miss a valuable capture or move a major onto an attacked
+square. [Tests](../tests/test_planning.py) cover both colors, rook and
+queen threats, notice timing, retries and the example above.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

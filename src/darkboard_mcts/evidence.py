@@ -418,6 +418,33 @@ def _possible_en_passant(belief: BeliefState, event: RefereeEvent) -> chess.Squa
     return None
 
 
+def possible_pawn_landings(belief: BeliefState, event: RefereeEvent) -> int:
+    """Cincinnati pawn hypotheses after a capture following an affirmative notice."""
+    if belief.ruleset != "cincinnati" or event.capture_square is None:
+        return 0
+    # A status belongs to the side about to move. In raw results the same
+    # notice is attached to the preceding move. Stop at that turn boundary.
+    events = (_event(row, belief, side) for row, side in _history(belief, reverse=True))
+    # A private refusal is newer information. Leave retries to the search.
+    capture = next((e for e in events if not e.is_status), None)
+    if (
+        not capture
+        or not capture.move_done
+        or capture.ours is not False
+        or capture.capture_square != event.capture_square
+    ):
+        return 0
+    notice = next((e for e in events if e.move_done or (e.is_status and e.ours is False)), None)
+    if not notice or not notice.has_pawn_capture or (notice.move_done and not notice.ours):
+        return 0
+
+    landings = 0
+    for square in (event.capture_square, _possible_en_passant(belief, event)):
+        if square is not None and belief.opponent_pawns[square] > 0:
+            landings |= chess.BB_SQUARES[square]
+    return landings & ~chess.BB_BACKRANKS
+
+
 def apply_referee_log_evidence(belief: BeliefState) -> BeliefState:
     """Consume newly visible events exactly once, including quiet opponent turns."""
     start = belief.observed_referee_log_size

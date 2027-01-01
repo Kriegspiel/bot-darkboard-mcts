@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.12 — Cincinnati pawn threats
+
+- When an opponent receives a pawn capture notice and then captures,
+  check whether the pawn could attack a queen or rook. After a double
+  push, consider an en passant capture on the passed square as well.
+- Before a quiet plan, try a promising escape once. Another piece
+  might have made the capture or be guarding the escape. A refusal
+  costs a fresh search and the usual wait if at least ten seconds
+  remain. See the [decision rule and limits](docs/paper-guide.md#cincinnati-pawn-threats-in-1612).
+- Preserve tactical priorities, ordinary retries and the static
+  fallback. No changes to Wild 16, Berkeley, clock limits, dependencies
+  or checkpoints.
+
 ## 1.6.11 — Wild 16 queen recaptures
 
 - When the referee announces a pawn try, prefer taking the same man

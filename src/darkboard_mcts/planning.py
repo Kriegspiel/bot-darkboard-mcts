@@ -8,7 +8,13 @@ import chess
 
 from darkboard_mcts.belief import BeliefState
 from darkboard_mcts.evaluation import ActionScore
-from darkboard_mcts.evidence import RefereeEvent, check_direction, last_opponent_move, referee_events
+from darkboard_mcts.evidence import (
+    RefereeEvent,
+    check_direction,
+    last_opponent_move,
+    possible_pawn_landings,
+    referee_events,
+)
 from darkboard_mcts.king_endgame import mating_net_mass
 from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, project_move
 from darkboard_mcts.strategy import defended_after, turn_memory
@@ -102,6 +108,11 @@ def apply_priority_plan(
     top = scores[actions[0]]
     if max(top.check_probability, top.capture_probability) >= 0.5 or (belief.ply <= 1 and event is None):
         return actions
+    if belief.ruleset == "cincinnati" and event and event.capture_square is not None and not event.minimum_pawn_tries:
+        escape = _major_escape(belief, board, event, moves, scores)
+        if escape:
+            return actions if deadline is not None and time.monotonic() >= deadline else _first(actions, escape)
+
     shortlist = [uci for uci in candidates if scores[uci].legal_probability >= 0.5][:_MAX_CANDIDATES]
     if len(shortlist) < 2 or shortlist[0] != actions[0]:
         return actions
@@ -154,6 +165,38 @@ def apply_priority_plan(
     if deadline is not None and time.monotonic() >= deadline:
         return actions
     return _first(actions, max(shortlist, key=ratings.__getitem__))
+
+
+def _major_escape(
+    belief: BeliefState,
+    board: chess.Board,
+    event: RefereeEvent,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """React to a possible pawn attack before spending a quiet turn on formation."""
+    lead = next(iter(moves.values()))
+    if lead.to_square == event.capture_square or lead.promotion:
+        return None
+    landings = possible_pawn_landings(belief, event)
+    attacks = 0
+    for square in chess.scan_forward(landings):
+        attacks |= chess.BB_PAWN_ATTACKS[not belief.color][square]
+    threatened = attacks & (board.queens | board.rooks)
+    if not threatened or threatened & chess.BB_SQUARES[lead.from_square]:
+        return None
+
+    # Keep search order. An affirmative notice does not identify the capturer,
+    # so avoid a speculative recapture at either of the possible pawn squares.
+    for uci, move in moves.items():
+        if not threatened & chess.BB_SQUARES[move.from_square]:
+            continue
+        if move.to_square == event.capture_square or (attacks | landings) & chess.BB_SQUARES[move.to_square]:
+            continue
+        score = scores.get(uci)
+        if score and score.legal_probability >= 0.5 and score.exposed_piece_capture_probability < 0.5:
+            return uci
+    return None
 
 
 _LADDER_LINES = (
