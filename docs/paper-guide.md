@@ -383,6 +383,43 @@ Hidden defenders, blocked lines and errors in the king estimate can
 cost a piece or a public refusal. [Tests](../tests/test_planning.py)
 cover every edge, both major pieces and the history and score limits.
 
+## Wild 16 queen recaptures in 1.6.11
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+treat captures and announced pawn tries as short-term priorities.
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+use control of the capture square to estimate retaliation in an exchange.
+The [planner](../src/darkboard_mcts/planning.py) uses a local rule when
+both priorities compete in Wild 16.
+
+Consider the opening 1. d4 Nc6 2. b4 e5 3. b5 exd4. White learns that
+a pawn was taken on d4 and one pawn capture is available. Qxd4 would
+lose the queen to the unseen knight. A pawn try on c6 can take that
+knight. White knows c6 is a possible source of an attack on d4, even
+though the identity and location of the defender are uncertain.
+
+After a positive pawn count, consider a queen recapture on the last
+announced capture square with positive legality and capture estimates.
+Check evasions and queen moves with at least a 50% check estimate come
+first. Prefer a scored pawn capture on the same square, risking less
+material to take the same man.
+
+If we lost a pawn and the queen’s estimated immediate gain is negative,
+also consider pawn tries on squares from which an opposing pawn or
+knight could attack the queen’s destination. No intervening piece
+can block such an attack. Use the existing estimate of capture value
+and check pressure less refusal cost and the queen’s expected exposure
+on acceptance. Rank direct pawn recaptures first, then possible attacks
+on defenders. Within each group use the [pawn route comparison](#wild-16-pawn-capture-priorities-in-165),
+preserving the search order on ties. Keep the queen move available.
+
+The count guarantees a pawn capture somewhere. Individual routes can
+still fail, cost time or take a less valuable man while another piece
+is attacked. After a refusal the planner uses the updated view. A
+zero search budget still uses the static ranking. [Tests](../tests/test_planning.py)
+cover both colors, both defender types, the score boundaries, alternate
+rules and the opening above with the local referee.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

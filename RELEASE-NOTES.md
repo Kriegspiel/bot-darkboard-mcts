@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.11 — Wild 16 queen recaptures
+
+- When the referee announces a pawn try, prefer taking the same man
+  with a pawn before committing the queen. After losing a pawn, a
+  risky queen recapture can also wait while a pawn tries to remove
+  a possible knight or pawn defender.
+- A try can miss or take a less valuable piece. Each refusal costs
+  another search and, with at least ten seconds left, the usual
+  one-second wait. See the [decision rule and limits](docs/paper-guide.md#wild-16-queen-recaptures-in-1611).
+- Preserve check evasions, likely queen checks, retry order and the
+  static fallback. No changes to Cincinnati, Berkeley, clock limits,
+  dependencies or checkpoints.
+
 ## 1.6.10 — Berkeley ladder mates
 
 - After two consecutive checks, keep a rook or queen on a line next

@@ -734,3 +734,122 @@ def test_berkeley_ladder_requires_a_visited_check_with_majority_support():
     assert _plan(view, scores, deadline=0.0) == view.legal_actions
     for ruleset in ("wild16", "cincinnati"):
         assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+
+
+def _queen_recapture_view(color=chess.WHITE, *, pawn_defender=False):
+    board = chess.Board("8/8/8/5P2/3P4/8/2P5/1K3Q2 w - - 0 1")
+    actions = ("f1f4", "c2b3", "d4e5" if pawn_defender else "f5g6")
+    if not color:
+        board = board.mirror()
+        actions = ("f8f5", "c7b6", "d5e4" if pawn_defender else "f4g3")
+    event = {
+        "actor": "opponent", "capture_square": actions[0][2:], "captured_piece_announcement": "PAWN",
+        "next_turn_pawn_tries": 1,
+    }
+    view = BeliefState(color, board.fen(), actions, ruleset="wild16", referee_log=(event,), ply=21)
+    queen, other, local = actions
+    scores = {
+        queen: ActionScore(queen, 200, capture_probability=1, capture_value=250, exposed_piece_capture_probability=0.4),
+        other: ActionScore(other, 5, capture_probability=1, capture_value=300),
+        local: ActionScore(local, -50, capture_probability=1, capture_value=100),
+    }
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+@pytest.mark.parametrize("pawn_defender", [False, True])
+def test_wild16_probes_a_possible_defender_before_risking_a_queen(color, pawn_defender):
+    view, scores = _queen_recapture_view(color, pawn_defender=pawn_defender)
+    queen, other, probe = view.legal_actions
+    assert _plan(view, scores) == (probe, queen, other)
+
+    # Only the grader knows that the defender exists. The queen can be
+    # taken immediately, while the pawn can take that defender instead.
+    board = chess.Board(view.visible_fen)
+    target, source = chess.parse_square(queen[2:]), chess.parse_square(probe[2:])
+    board.set_piece_at(chess.B8 if color else chess.B1, chess.Piece(chess.KING, not color))
+    board.set_piece_at(target, chess.Piece(chess.PAWN, not color))
+    board.set_piece_at(source, chess.Piece(chess.PAWN if pawn_defender else chess.KNIGHT, not color))
+    assert board.is_valid()
+    board.push_uci(queen)
+    assert chess.Move(source, target) in board.legal_moves
+    board.pop()
+    assert board.is_capture(board.parse_uci(probe))
+
+
+def test_wild16_pawn_can_recapture_on_the_same_square_before_trying_a_defender():
+    view, scores = _queen_recapture_view()
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.E3, chess.Piece(chess.PAWN, chess.WHITE))
+    view = replace(view, visible_fen=board.fen(), legal_actions=(*view.legal_actions, "e3f4"))
+    scores["e3f4"] = ActionScore("e3f4", -100, capture_probability=1, capture_value=50)
+    assert _plan(view, scores) == ("e3f4", *view.legal_actions[:-1])
+    # Even after losing a non-pawn, both recaptures target the same man.
+    scores["f1f4"] = replace(scores["f1f4"], exposed_piece_capture_probability=0.1)
+    loss = {**view.referee_log[0], "captured_piece_announcement": "PIECE"}
+    assert _plan(replace(view, referee_log=(loss,)), scores)[0] == "e3f4"
+
+
+def test_wild16_keeps_the_queen_recapture_when_the_probe_lacks_support():
+    view, scores = _queen_recapture_view()
+    queen, other, probe = view.legal_actions
+    for change in (
+        {"check_probability": 0.5},
+        {"capture_value": 360},
+        {"exposed_piece_capture_probability": 0},
+    ):
+        assert _plan(view, {**scores, queen: replace(scores[queen], **change)}) == view.legal_actions
+    assert _plan(view, {queen: scores[queen], other: scores[other]}) == view.legal_actions
+    assert _plan(view, {**scores, probe: replace(scores[probe], legal_probability=0)}) == view.legal_actions
+    for change in ({"next_turn_pawn_tries": 0}, {"captured_piece_announcement": "PIECE"}):
+        event = {**view.referee_log[0], **change}
+        assert _plan(replace(view, referee_log=(event,)), scores) == view.legal_actions
+    for ruleset in ("berkeley", "cincinnati"):
+        event = {**view.referee_log[0], "next_turn_has_pawn_capture": True}
+        assert _plan(replace(view, ruleset=ruleset, referee_log=(event,)), scores) == view.legal_actions
+    retry = after_attempt(view, probe, {"move_done": False, "announcement": "ILLEGAL_MOVE"})
+    assert _plan(retry, scores) == (queen, other)
+    assert _plan(view, scores, deadline=0.0) == view.legal_actions
+
+
+def test_wild16_private_retries_can_find_a_knight_covering_the_recapture():
+    from darkboard_mcts.api import serialize_belief
+    from darkboard_mcts.evidence import restore_belief_snapshot
+    from darkboard_mcts.local_benchmark import Wild16Game, _attempt_move, _move_record, _state_payload
+
+    game = Wild16Game()
+    snapshot = None
+    records = []
+
+    def white_view():
+        state = _state_payload(
+            game, game_code="test", viewer_color="white", state="active",
+            move_number=len(records) + 1, move_records=records,
+        )
+        return restore_belief_snapshot(BeliefState.from_api_state(state), snapshot)
+
+    # After ...exd4, Qxd4 loses to ...Nxd4. White hears one pawn try
+    # and can take the knight instead, without seeing Black's moves.
+    for ply, uci in enumerate("d2d4 b8c6 b2b4 e7e5 b4b5 e5d4".split(), 1):
+        color = chess.COLOR_NAMES[game.turn]
+        if color == "white":
+            view = white_view()
+        reply = _attempt_move(game, uci)
+        assert reply["move_done"]
+        records.append(_move_record(ply=ply, color=color, uci=uci, result=reply))
+        if color == "white":
+            snapshot = serialize_belief(after_attempt(view, uci, reply))
+    assert reply["capture_square"] == "d4" and reply["next_turn_pawn_tries"] == 1
+    view = white_view()
+    assert not chess.Board(view.visible_fen).occupied_co[chess.BLACK]
+    for _ in range(len(view.legal_actions)):
+        result = search(view, config=MCTSConfig(max_iterations=96, time_budget_seconds=2))
+        attempt = result.actions[0]
+        reply = _attempt_move(game, attempt)
+        if reply["move_done"]:
+            assert attempt == "b5c6" and reply["captured_piece_announcement"] == "PIECE"
+            assert result.root.children["d1d4"].visits > result.root.children[attempt].visits
+            break
+        view = after_attempt(view, attempt, reply)
+    else:
+        pytest.fail("No pawn capture was found")

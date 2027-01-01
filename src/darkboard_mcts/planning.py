@@ -314,44 +314,60 @@ def _pawn_priority(
     scores: dict[str, ActionScore],
     first: str,
 ) -> str | None:
-    """Consider an announced pawn capture before planning a quiet move."""
+    """Compare an announced pawn capture with quiet play or a Wild 16 queen recapture."""
     top = scores[first]
     lead = moves[first]
-    if top.legal_probability > 0 and (
-        top.capture_probability >= 0.5
-        or (lead.to_square == event.capture_square and top.capture_probability > 0)
-        or (top.check_probability >= 0.5 and not lead.promotion)
-    ):
-        return first
 
     def gain(move: chess.Move, score: ActionScore) -> float:
         # Capture and check scores already include acceptance. The promoted
         # piece is also the man that can be lost on the immediate reply.
-        value = PIECE_VALUES[move.promotion or chess.PAWN]
-        promotion = value - PIECE_VALUES[chess.PAWN]
+        value = PIECE_VALUES[move.promotion or board.piece_type_at(move.from_square)]
+        promotion = value - PIECE_VALUES[chess.PAWN] if move.promotion else 0.0
         exposure = score.exposed_piece_capture_probability * value
         tactical = max(0.0, score.capture_value) + score.check_pressure - score.legality_penalty
         return tactical + score.legal_probability * (promotion - exposure)
+
+    recapture = lead.to_square == event.capture_square and top.capture_probability > 0
+    targets = chess.BB_ALL
+    if top.legal_probability > 0 and (
+        top.capture_probability >= 0.5 or recapture or (top.check_probability >= 0.5 and not lead.promotion)
+    ):
+        if (
+            belief.ruleset != "wild16"
+            or not recapture
+            or board.piece_type_at(lead.from_square) != chess.QUEEN
+            or top.check_probability >= 0.5
+        ):
+            return first
+        # Take the same man with a pawn when possible. After losing a pawn,
+        # a costly queen recapture can also wait for a private try against
+        # a potential defender whose attack cannot be blocked (AI 2010 §5.2).
+        target = lead.to_square
+        targets = chess.BB_SQUARES[target]
+        if event.captured_kind == "PAWN" and gain(lead, top) < 0:
+            targets |= chess.BB_PAWN_ATTACKS[belief.color][target] | chess.BB_KNIGHT_ATTACKS[target]
 
     memory = turn_memory(belief, board, referee_events(belief), event)
     # A positive hint guarantees a legal pawn capture somewhere. Charge
     # refusal cost when comparing routes, even when each one looks unlikely
     # in isolation. Keep the higher bar for displacing a straight promotion.
-    best = max(0.0, gain(lead, top)) if lead.promotion else float("-inf")
-    choice = None
+    best = (False, max(0.0, gain(lead, top)) if lead.promotion else float("-inf"))
+    choice = first if targets != chess.BB_ALL else None
     for uci, move in moves.items():
         if (
             uci not in scores
             or scores[uci].legal_probability <= 0
             or uci[:4] in memory.failed
             or uci[:4] in memory.excluded_pawns
+            or not targets & chess.BB_SQUARES[move.to_square]
             or scores[uci].capture_probability <= 0
             or board.piece_type_at(move.from_square) != chess.PAWN
             or chess.square_file(move.from_square) == chess.square_file(move.to_square)
             or (lead.promotion and not move.promotion)
         ):
             continue
-        estimate = gain(move, scores[uci])
+        direct = targets != chess.BB_ALL and move.to_square == lead.to_square
+        estimate = (direct, gain(move, scores[uci]))
         if estimate > best:
             best, choice = estimate, uci
     return choice
