@@ -418,6 +418,46 @@ def _possible_en_passant(belief: BeliefState, event: RefereeEvent) -> chess.Squa
     return None
 
 
+def repeated_pawn_block(belief: BeliefState, move: chess.Move) -> bool:
+    """Has this push failed on two earlier turns without a check or a clear route since?"""
+    target = move.to_square
+    route = move.uci()
+    exits = chess.BB_PAWN_ATTACKS[not belief.color][target]
+    failures = 0
+    refused = False
+    past_turn = False
+    for row, side in _history(belief, reverse=True):
+        event = _event(row, belief, side)
+        if event.is_status:
+            continue
+        if event.ours is None:
+            return False
+        if event.ours:
+            if not event.move_done:
+                refused |= past_turn and event.uci == route
+                continue
+            try:
+                previous = chess.Move.from_uci(event.uci or "")
+            except ValueError:
+                return False
+            # Stop when our pawn arrived or we last crossed or occupied the target.
+            if previous.to_square in (target, move.from_square) or previous.from_square == target:
+                return False
+            if chess.between(previous.from_square, previous.to_square) & chess.BB_SQUARES[target]:
+                return False
+        elif event.move_done:
+            past_turn = True
+            if refused and not event.checks:
+                failures += 1
+                if failures == 2:
+                    return True
+            refused = False
+            # A pawn facing ours on its starting rank can only leave by capturing.
+            if event.capture_square is not None and exits & chess.BB_SQUARES[event.capture_square]:
+                return False
+    return False
+
+
 def possible_pawn_landings(belief: BeliefState, event: RefereeEvent) -> int:
     """Cincinnati pawn hypotheses after a capture following an affirmative notice."""
     if belief.ruleset != "cincinnati" or event.capture_square is None:

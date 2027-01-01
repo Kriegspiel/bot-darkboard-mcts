@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.15 — Cincinnati blocked pawn pushes
+
+- When only our king and pawns remain, a push onto the opposing
+  pawn rank can wait after two refusals on earlier turns. Look
+  for a likely blocking pawn and a closely scored alternative
+  with a better chance of acceptance. Keep the push available.
+- A diagonal capture can free the blocker. The original refusals
+  could also have come from a pin. An alternative can cost another
+  retry or delay promotion. See the [decision rule and limits](docs/paper-guide.md#cincinnati-blocked-pawn-pushes-in-1615).
+- No changes to Berkeley, Wild 16, check evasions, pawn notices,
+  time budgets, fallback, dependencies or saved beliefs.
+
 ## 1.6.14 — Wild 16 rook-supported queen checks
 
 - Before the first attempt after a quiet reply, look for a queen

@@ -14,6 +14,7 @@ from darkboard_mcts.evidence import (
     last_opponent_move,
     possible_pawn_landings,
     referee_events,
+    repeated_pawn_block,
 )
 from darkboard_mcts.king_endgame import mating_net_mass
 from darkboard_mcts.outcome_model import PIECE_VALUES, cleared_path, control_at, path_clear_probability, project_move
@@ -92,6 +93,17 @@ def apply_priority_plan(
         priority = _pawn_priority(belief, board, event, moves, scores, priority or actions[0]) or priority
     elif belief.ruleset == "cincinnati" and not priority and candidates:
         priority = _contact_check(belief, board, moves, scores, candidates[:_MAX_CANDIDATES])
+        if (
+            not priority
+            and len(candidates) > 1
+            and event
+            and event.capture_square is None
+            and _likely_blocked_push(belief, board, moves[actions[0]])
+        ):
+            for uci in candidates[1:_MAX_CANDIDATES]:
+                if scores[uci].legal_probability > scores[actions[0]].legal_probability:
+                    priority = uci
+                    break
     elif belief.ruleset == "berkeley":
         priority = _promotion_probe(belief, board, moves, scores, priority or actions[0]) or priority
         if not priority and not (event and event.capture_square is not None):
@@ -306,6 +318,18 @@ def _ladder_check(
             if value > best:
                 best, choice = value, uci
     return choice
+
+
+def _likely_blocked_push(belief: BeliefState, board: chess.Board, move: chess.Move) -> bool:
+    """A repeated refusal supports occupancy, but a hidden pin is also possible."""
+    return (
+        board.occupied == board.kings | board.pawns
+        and board.piece_type_at(move.from_square) == chess.PAWN
+        and move.to_square - move.from_square == (8 if belief.color else -8)
+        and chess.square_rank(move.to_square) == (6 if belief.color else 1)
+        and belief.opponent_pawns[move.to_square] > 0.5
+        and repeated_pawn_block(belief, move)
+    )
 
 
 def _contact_check(
