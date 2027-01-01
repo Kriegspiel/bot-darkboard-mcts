@@ -1,5 +1,19 @@
 # Release Notes
 
+## 1.6.14 — Wild 16 rook-supported queen checks
+
+- Before the first attempt after a quiet reply, look for a queen
+  check that could trap a back-rank king. Require a rook defending
+  from a different line and consider whether the queen must capture
+  a blocker on the king’s file.
+  See the [decision rule and limits](docs/paper-guide.md#wild-16-rook-supported-queen-checks-in-1614).
+- The king may be elsewhere. A hidden blocker or another defender
+  can cost the queen, and a refused attempt can cost clock time.
+  Existing check evasions, pawn announcements, promotion priorities,
+  likely captures and the sparse mating rule still come first.
+- No changes to Berkeley or Cincinnati play, time budgets, fallback,
+  dependencies or saved beliefs.
+
 ## 1.6.13 — Berkeley bishop retreats
 
 - After a diagonal check and a quiet answer, consider whether a

@@ -497,6 +497,47 @@ capture when the king has moved or another piece has blocked.
 diagonals. [Referee tests](../tests/test_variant_beliefs.py) exercise
 the two replies above.
 
+## Wild 16 rook-supported queen checks in 1.6.14
+
+A queen immediately in front of a back-rank king covers every adjacent
+escape square. A rook defending the queen can rule out a king capture.
+This can matter even when a different king square is more likely or
+the search favors a different check.
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give checks short-term priority. [Favini, §§4.5.2 and 4.5.4](https://amsdottorato.unibo.it/id/eprint/2403/1/favini_gianpiero_tesi.pdf)
+considers the king’s mobility and looks for trapped kings in sparse
+endings. Extending this particular geometry to positions with more
+defenders is a local Wild 16 heuristic. So are the thresholds below.
+
+On the first attempt after a quiet reply, keep check evasions, pawn
+notices, promotion priorities, likely captures and the existing sparse
+mating net ahead of this rule. The [planner](../src/darkboard_mcts/planning.py)
+considers visited queen moves with positive backed scores. Require at
+least 1/16 of the king estimate directly behind the destination on the
+opposing back rank. That is half the share of one square if the king
+were uniformly distributed along that rank.
+
+The queen and rook must approach along different lines. A hidden
+slider along a shared rank or file can cut off the rook and take the
+queen. For each defending rook, multiply the queen’s estimated legality
+by the estimated chance the rook’s line is clear. Follow
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+by multiplying empty-square probabilities. Require a product of at least
+one half. Multiply by the king estimate on the chosen square.
+
+If either slider is already on that file, it would attack the king
+unless something intervened. The queen must capture that blocker to
+complete the net. Multiply again by the estimated chance of a capture
+given acceptance. Prefer the largest resulting weight above 1/64, the
+share of a single square under a uniform whole-board estimate. Preserve
+search order on ties and leave all remaining attempts available.
+
+These products approximate correlated events. The king can be elsewhere,
+a hidden man can obstruct the rook or another defender can take the
+queen. A refusal costs clock time. [Planner tests](../tests/test_planning.py)
+show both a mate and a king capture behind the same player view.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

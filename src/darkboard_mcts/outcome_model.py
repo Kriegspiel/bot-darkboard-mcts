@@ -93,7 +93,7 @@ def estimate_referee_outcome(
     pawn = piece.piece_type == chess.PAWN
     straight = pawn and chess.square_file(move.from_square) == chess.square_file(target)
     require_empty = straight or board.is_castling(move)
-    path_block = _path_block_probability(belief, move=move, piece=piece)
+    path_block = 1.0 - path_clear_probability(belief, travel_path(move, piece.piece_type))
     king = _clamp_probability(belief.opponent_king[target])
     pw = _clamp_probability(belief.opponent_pawns[target])
     pc = _clamp_probability(belief.opponent_pieces[target])
@@ -225,11 +225,12 @@ def cleared_path(belief: BeliefState, board: chess.Board, move: chess.Move) -> B
     )
 
 
-def _path_block_probability(belief: BeliefState, *, move: chess.Move, piece: chess.Piece) -> float:
+def path_clear_probability(belief: BeliefState, path: chess.Bitboard) -> float:
+    """Estimate vacancy along a ray already free of visible blockers."""
     clear = 1.0
-    for sq in chess.scan_forward(travel_path(move, piece.piece_type)):
+    for sq in chess.scan_forward(path):
         clear *= _empty(belief, sq)
-    return 1.0 - clear
+    return clear
 
 
 def control_at(belief: BeliefState, board: chess.Board, target: int) -> float:
