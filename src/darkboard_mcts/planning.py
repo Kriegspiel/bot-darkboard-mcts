@@ -603,10 +603,13 @@ def _promotion_defense(
     for target in chess.scan_forward(chess.BB_PAWN_ATTACKS[belief.color][king] & ~board.occupied):
         if check_direction(target, king) != event.checks[0]:
             continue
-        if event.capture_square not in (None, target) or moves[actions[0]].to_square == target:
+        lead = moves[actions[0]]
+        if event.capture_square not in (None, target) or lead.to_square == target:
             return actions
         pawn, piece = belief.opponent_pawns[target], belief.opponent_pieces[target]
-        fork = chess.BB_PAWN_ATTACKS[not belief.color][target] & (board.rooks | board.queens)
+        # An evasion by the threatened major already moves it out of the fork.
+        majors = (board.rooks | board.queens) & ~chess.BB_SQUARES[lead.from_square]
+        fork = chess.BB_PAWN_ATTACKS[not belief.color][target] & majors
         if pawn < 0.5 and not (fork and pawn >= piece and pawn + piece >= 0.5):
             return actions
 

@@ -1467,3 +1467,19 @@ def test_wild16_back_rank_check_can_require_a_queen_to_prevent_promotion_mate():
     board.push_uci("b7g2")
     board.push_uci("f1g2")
     assert not board.is_checkmate()
+
+
+def test_wild16_back_rank_check_keeps_an_evasion_by_the_threatened_major():
+    # A bishop or queen farther along the line could be the real checker.
+    board = chess.Board("k7/8/8/8/8/7q/5Q2/5K1R w - - 0 1")
+    assert board.is_valid() and board.is_check()
+    view = replace(
+        _back_rank_check(), visible_fen="8/8/8/8/8/8/5Q2/5K1R w - - 0 1",
+        legal_actions=("h1h3", "f1g2", "f2g2"),
+    )
+    assert _plan(view) == view.legal_actions
+    assert not board.is_legal(chess.Move.from_uci("f1g2"))
+    retry = after_attempt(view, "f1g2", {"move_done": False})
+    assert _plan(retry) == ("h1h3", "f2g2")
+    board.push_uci("h1h3")
+    assert not board.is_check() and not board.pieces(chess.QUEEN, chess.BLACK)

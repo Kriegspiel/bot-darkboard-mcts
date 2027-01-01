@@ -631,6 +631,8 @@ These thresholds and the response order are local choices.
   least one half. If that pawn could also take a rook or queen on
   promotion, allow the attempt when pawn and piece probability sum
   to at least one half and the pawn is at least as likely as a piece.
+  A rook or queen already moving out of the fork in the leading
+  evasion does not count toward that risk.
 - If the king step is unavailable and that major piece is at risk,
   try the least valuable remaining defender that can reach the
   adjacent square. Keep search order for equal values and retain
