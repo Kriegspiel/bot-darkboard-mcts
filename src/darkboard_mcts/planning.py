@@ -118,6 +118,15 @@ def apply_priority_plan(
         priority = _mating_net(belief, board, moves, scores)
         if not priority and event:
             priority = _rook_contact(belief, board, moves, scores)
+    if (
+        belief.ruleset == "cincinnati"
+        and event
+        and event.capture_square is not None
+        and chess.square_rank(event.capture_square) == (0 if color else 7)
+    ):
+        # Even if a pawn took our piece, it had to promote here. A
+        # separate pawn try can be less urgent than this recapture.
+        priority = _home_recapture(board, event.capture_square, moves, scores, priority or actions[0]) or priority
     if priority:
         if deadline is not None and time.monotonic() >= deadline:
             return actions
@@ -606,6 +615,41 @@ def _promotion_probe(
     return choice
 
 
+def _capture_gain(board: chess.Board, move: chess.Move, score: ActionScore) -> float:
+    # Capture and check scores already include acceptance. The promoted
+    # piece is also the man that can be lost on the immediate reply.
+    value = PIECE_VALUES[move.promotion or board.piece_type_at(move.from_square)]
+    promotion = value - PIECE_VALUES[chess.PAWN] if move.promotion else 0.0
+    exposure = score.exposed_piece_capture_probability * value
+    tactical = max(0.0, score.capture_value) + score.check_pressure - score.legality_penalty
+    return tactical + score.legal_probability * (promotion - exposure)
+
+
+def _home_recapture(
+    board: chess.Board,
+    target: int,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+    first: str,
+) -> str | None:
+    """Compare a back-rank recapture with a pawn try or quieter plan."""
+    lead = moves[first]
+    if lead.promotion or lead.to_square == target or scores[first].check_probability >= 0.5:
+        return None
+    best = max(0.0, _capture_gain(board, lead, scores[first]))
+    choice = None
+    for uci, move in moves.items():
+        if move.to_square != target or board.is_castling(move):
+            continue
+        score = scores.get(uci)
+        if not score or score.legal_probability < 0.5 or score.capture_probability < 0.5:
+            continue
+        gain = _capture_gain(board, move, score)
+        if gain > best:
+            best, choice = gain, uci
+    return choice
+
+
 def _pawn_priority(
     belief: BeliefState,
     board: chess.Board,
@@ -617,15 +661,6 @@ def _pawn_priority(
     """Compare an announced pawn capture with quiet play or a Wild 16 queen recapture."""
     top = scores[first]
     lead = moves[first]
-
-    def gain(move: chess.Move, score: ActionScore) -> float:
-        # Capture and check scores already include acceptance. The promoted
-        # piece is also the man that can be lost on the immediate reply.
-        value = PIECE_VALUES[move.promotion or board.piece_type_at(move.from_square)]
-        promotion = value - PIECE_VALUES[chess.PAWN] if move.promotion else 0.0
-        exposure = score.exposed_piece_capture_probability * value
-        tactical = max(0.0, score.capture_value) + score.check_pressure - score.legality_penalty
-        return tactical + score.legal_probability * (promotion - exposure)
 
     recapture = lead.to_square == event.capture_square and top.capture_probability > 0
     targets = chess.BB_ALL
@@ -644,14 +679,14 @@ def _pawn_priority(
         # a potential defender whose attack cannot be blocked (AI 2010 §5.2).
         target = lead.to_square
         targets = chess.BB_SQUARES[target]
-        if event.captured_kind == "PAWN" and gain(lead, top) < 0:
+        if event.captured_kind == "PAWN" and _capture_gain(board, lead, top) < 0:
             targets |= chess.BB_PAWN_ATTACKS[belief.color][target] | chess.BB_KNIGHT_ATTACKS[target]
 
     memory = turn_memory(belief, board, referee_events(belief), event)
     # A positive hint guarantees a legal pawn capture somewhere. Charge
     # refusal cost when comparing routes, even when each one looks unlikely
     # in isolation. Keep the higher bar for displacing a straight promotion.
-    best = (False, max(0.0, gain(lead, top)) if lead.promotion else float("-inf"))
+    best = (False, max(0.0, _capture_gain(board, lead, top)) if lead.promotion else float("-inf"))
     choice = first if targets != chess.BB_ALL else None
     for uci, move in moves.items():
         if (
@@ -667,7 +702,7 @@ def _pawn_priority(
         ):
             continue
         direct = targets != chess.BB_ALL and move.to_square == lead.to_square
-        estimate = (direct, gain(move, scores[uci]))
+        estimate = (direct, _capture_gain(board, move, scores[uci]))
         if estimate > best:
             best, choice = estimate, uci
     return choice

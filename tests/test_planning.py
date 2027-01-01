@@ -1692,3 +1692,129 @@ def test_wild16_queen_shield_can_precede_the_two_step_formation():
     assert _plan(view, scores)[0] == "f1d2"
     # With the diagonal clear of estimated threats, use the ordinary formation.
     assert _plan(replace(view, opponent_pieces=(0.0,) * 64), scores)[0] == "f1h2"
+
+
+def _home_capture(color=chess.WHITE):
+    board = chess.Board("8/8/8/4P3/8/8/8/3Q2K1 w - - 0 1")
+    actions = ("e5f6", "g1h2", "d1a1")
+    if not color:
+        board = board.mirror()
+        actions = ("e4f3", "g8h7", "d8a8")
+    pawn, quiet, take = actions
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="cincinnati", ply=33,
+        referee_log=(
+            {"actor": "opponent", "capture_square": take[2:], "captured_piece_announcement": "PIECE"},
+            {"actor": "self", "kind": "status", "next_turn_has_pawn_capture": True},
+        ),
+    )
+    scores = {
+        pawn: ActionScore(pawn, 150, capture_probability=1, capture_value=100),
+        quiet: ActionScore(quiet, 100),
+        take: ActionScore(take, -100, capture_probability=1, capture_value=360, exposed_piece_capture_probability=0.1),
+    }
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_cincinnati_home_recapture_can_outrank_an_announced_pawn_try(color):
+    view, scores = _home_capture(color)
+    pawn, quiet, take = view.legal_actions
+    assert _plan(view, scores) == (take, pawn, quiet)
+
+    # The same announcement can follow either promotion. The player
+    # cannot see whether a distant rook protects the new piece.
+    for promotion, guarded in (("q", False), ("n", True)):
+        board = chess.Board("7k/8/5p2/4P3/8/8/1p6/R2Q2K1 b - - 0 1")
+        board.set_piece_at(chess.A8 if guarded else chess.H6, chess.Piece(chess.ROOK, chess.BLACK))
+        if not color:
+            board = board.mirror()
+        assert board.is_valid()
+        board.push_uci(("b2a1" if color else "b7a8") + promotion)
+        assert not board.is_check() and board.is_capture(board.parse_uci(pawn))
+        board.push_uci(take)
+        assert any(m.to_square == chess.parse_square(take[2:]) for m in board.legal_moves) == guarded
+
+
+def test_cincinnati_home_recapture_counts_acceptance_and_loss_once():
+    view, scores = _home_capture()
+    pawn, quiet, take = view.legal_actions
+    # At half acceptance the 180 cp already accounts for legality.
+    # Subtract 45 cp for refusal and 45 cp for losing the queen.
+    close = replace(scores[take], capture_value=180, legal_probability=0.5, legality_penalty=45)
+    scores[take] = close
+    assert _plan(view, scores) == view.legal_actions
+    scores[pawn] = replace(scores[pawn], capture_value=90)
+    assert _plan(view, scores) == view.legal_actions
+    scores[pawn] = replace(scores[pawn], capture_value=89)
+    assert _plan(view, scores) == (take, pawn, quiet)
+
+
+def test_cincinnati_home_recapture_needs_a_scored_attempt_and_preserves_retries():
+    view, scores = _home_capture()
+    pawn, quiet, take = view.legal_actions
+    for change in (
+        {"legal_probability": 0.49}, {"capture_probability": 0.49}, {"exposed_piece_capture_probability": 0.5},
+    ):
+        assert _plan(view, {**scores, take: replace(scores[take], **change)}) == view.legal_actions
+    assert _plan(view, {pawn: scores[pawn], quiet: scores[quiet]}) == view.legal_actions
+    retry = after_attempt(view, take, {"move_done": False})
+    assert _plan(retry, scores) == (pawn, quiet)
+    assert _plan(view, scores, deadline=0.0) == view.legal_actions
+    for ruleset in ("berkeley", "wild16"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+
+
+def test_cincinnati_home_recapture_preserves_evasions_checks_and_promotions():
+    view, scores = _home_capture()
+    pawn, quiet, take = view.legal_actions
+    assert _plan(view, {**scores, pawn: replace(scores[pawn], check_probability=0.5)}) == view.legal_actions
+    event, notice = view.referee_log
+    check = replace(view, referee_log=({**event, "checks": ["CHECK_FILE"]}, notice))
+    assert _plan(check, scores)[0] == quiet
+    promotion = replace(
+        view, visible_fen="8/4P3/8/8/8/8/8/3Q2K1 w - - 0 1", legal_actions=("e7e8q", quiet, take),
+        referee_log=(event,),
+    )
+    assert _plan(promotion, {**scores, "e7e8q": ActionScore("e7e8q", 150)}) == promotion.legal_actions
+
+
+def test_cincinnati_home_recapture_requires_the_latest_own_back_rank_loss():
+    view, scores = _home_capture()
+    _, quiet, take = view.legal_actions
+    event = view.referee_log[0]
+    view = replace(view, legal_actions=(quiet, take), referee_log=(event,))
+    assert _plan(view, scores) == (take, quiet)
+    later = ({"actor": "self", "move_uci": "g1h1"}, {"actor": "opponent"})
+    assert _plan(replace(view, referee_log=(event, *later)), scores) == view.legal_actions
+    for target in ("d3", "d8"):
+        other = "d1" + target
+        away = replace(view, legal_actions=(quiet, other), referee_log=({**event, "capture_square": target},))
+        assert _plan(away, {**scores, other: replace(scores[take], uci=other)}) == away.legal_actions
+
+
+def test_cincinnati_home_recapture_keeps_the_best_positive_trade_in_search_order():
+    view = replace(
+        _position("8/8/8/8/8/1N6/2B5/R3K3", "e1f2", "a1d1", "b3d2", "c2d1", capture_square="d1"),
+        ruleset="cincinnati",
+    )
+    scores = {uci: ActionScore(uci, -100 * i) for i, uci in enumerate(view.legal_actions)}
+    rook = ActionScore("a1d1", -100, capture_probability=1, capture_value=360, exposed_piece_capture_probability=0.5)
+    bishop = replace(rook, uci="c2d1")
+    scores.update(a1d1=rook, c2d1=bishop)
+    assert _plan(view, scores) == ("c2d1", "e1f2", "a1d1", "b3d2")
+    # The rook and bishop tie if neither expects an immediate loss.
+    scores.update(
+        a1d1=replace(rook, exposed_piece_capture_probability=0),
+        c2d1=replace(bishop, exposed_piece_capture_probability=0),
+    )
+    assert _plan(view, scores)[0] == "a1d1"
+    scores.update(a1d1=replace(rook, capture_value=0), c2d1=replace(bishop, capture_value=0))
+    assert _plan(view, scores) == view.legal_actions
+
+
+def test_cincinnati_castling_cannot_recapture_on_the_announced_square():
+    view = replace(_position("8/8/8/8/8/8/8/4K2R", "e1f2", "e1g1", capture_square="g1"), ruleset="cincinnati")
+    scores = _scores(view)
+    scores["e1g1"] = ActionScore("e1g1", -100, capture_probability=1, capture_value=360)
+    assert _plan(view, scores) == view.legal_actions
