@@ -1618,3 +1618,77 @@ def test_berkeley_queen_battery_must_capture_a_shield_on_its_own_line():
     assert board.is_valid()
     board.push_uci(contact)
     assert board.is_checkmate()
+
+
+def _shield_view(color=chess.WHITE):
+    board = chess.Board("8/8/8/8/8/8/8/1KQ2N2 w - - 0 1")
+    actions = ("f1h2", "f1d2", "b1a1")
+    if not color:
+        board = board.mirror()
+        actions = ("f8h7", "f8d7", "b8a8")
+    attacker = chess.F4 if color else chess.F5
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="wild16", ply=15,
+        referee_log=({"actor": "opponent", "next_turn_pawn_tries": 0},),
+        opponent_pieces=tuple(float(sq == attacker) for sq in chess.SQUARES),
+    )
+    scores = {uci: ActionScore(uci, score) for uci, score in zip(actions, (125, 100, 0))}
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_wild16_queen_shield_interposes_a_knight_and_preserves_the_other_attempts(color):
+    view, scores = _shield_view(color)
+    lead, shield, retry = view.legal_actions
+    assert _plan(view, scores) == (shield, lead, retry)
+    board = chess.Board(view.visible_fen)
+    board.set_piece_at(chess.H8 if color else chess.H1, chess.Piece(chess.KING, not color))
+    board.set_piece_at(chess.F4 if color else chess.F5, chess.Piece(chess.BISHOP, not color))
+    assert board.is_valid()
+    board.push_uci(lead)
+    assert any(board.piece_type_at(m.to_square) == chess.QUEEN for m in board.generate_legal_captures())
+    board.pop()
+    board.push_uci(shield)
+    assert not any(board.piece_type_at(m.to_square) == chess.QUEEN for m in board.generate_legal_captures())
+    assert any(board.piece_type_at(m.to_square) == chess.KNIGHT for m in board.generate_legal_captures())
+    assert _plan(after_attempt(view, shield, {"move_done": False}), scores) == (lead, retry)
+
+
+def test_wild16_queen_shield_requires_a_reduction_in_expected_attacks():
+    view, scores = _shield_view()
+    assert _plan(replace(view, opponent_pieces=(0.0,) * 64), scores) == view.legal_actions
+    # Vacating f1 also opens the rank from h1. Count both lines.
+    two = tuple(float(sq in (chess.F4, chess.H1)) for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_pieces=two), scores) == view.legal_actions
+
+
+def test_wild16_queen_shield_stays_in_the_shortlist_and_respects_risk():
+    view, scores = _shield_view()
+    lead, shield, retry = view.legal_actions
+    for change in ({"score": 99}, {"legal_probability": 0.49}, {"exposed_piece_capture_probability": 0.5}):
+        assert _plan(view, {**scores, shield: replace(scores[shield], **change)}) == view.legal_actions
+    assert _plan(view, {lead: scores[lead], retry: scores[retry]}) == view.legal_actions
+    for change in ({"capture_probability": 0.5}, {"check_probability": 0.5}):
+        assert _plan(view, {**scores, lead: replace(scores[lead], **change)}) == view.legal_actions
+
+
+def test_wild16_queen_shield_requires_a_quiet_reply_and_completed_plan(monkeypatch):
+    view, scores = _shield_view()
+    for history in (
+        (), ({"actor": "opponent", "capture_square": "e5"},),
+        ({"actor": "opponent", "next_turn_pawn_tries": 1},),
+    ):
+        assert _plan(replace(view, referee_log=history), scores) == view.legal_actions
+    for ruleset in ("berkeley", "cincinnati"):
+        assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+    ticks = iter((0, 1))
+    monkeypatch.setattr("darkboard_mcts.planning.time.monotonic", lambda: next(ticks))
+    assert _plan(view, scores, deadline=0.5) == view.legal_actions
+
+
+def test_wild16_queen_shield_can_precede_the_two_step_formation():
+    view, scores = _shield_view()
+    view = replace(view, visible_fen="8/8/8/8/8/8/P7/1KQ1BN2 w - - 0 1")
+    assert _plan(view, scores)[0] == "f1d2"
+    # With the diagonal clear of estimated threats, use the ordinary formation.
+    assert _plan(replace(view, opponent_pieces=(0.0,) * 64), scores)[0] == "f1h2"

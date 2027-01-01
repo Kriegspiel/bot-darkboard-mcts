@@ -717,6 +717,41 @@ can intervene and a refusal is public in Berkeley. The
 [tests](../tests/test_planning.py) include different hidden kings for the
 same view, possible defenders, retries and deadline expiry.
 
+## Wild 16 queen safety in 1.6.20
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+separate short-term tactical goals from plans for coordinating pieces.
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+estimate the number of attackers on a square using piece probabilities
+and intervening occupancy. This local rule uses that estimate before
+the planner compares two-move formations.
+
+Suppose White has a queen on c1 and a knight on f1. After Nh2 a
+hidden bishop on f4 can take the queen if e3 and d2 are clear.
+Nd2 blocks that diagonal and the queen protects the knight.
+But if a rook is also on h1, moving the knight may open a new attack
+on the queen along the first rank.
+
+After a quiet reply in Wild 16, use the existing shortlist of up to
+three visited moves within 25 centipawns of the best estimate, each
+at least 50% likely to be accepted. Existing tactical priorities and
+likely checks or captures come first. If the leader and at least one
+alternative remain, look in search order for a knight moving from
+the home rank to a square diagonally adjacent to a queen on that rank.
+
+Require less than a 50% estimated chance of losing the knight on
+arrival. Compare [control](../src/darkboard_mcts/outcome_model.py)
+at the queen before and after the move, accounting for any departure
+that opens another line. The [planner](../src/darkboard_mcts/planning.py)
+promotes the first qualifying move only if that estimate falls.
+No attempt is removed. The threshold and pattern are local choices.
+
+The king and other defenders may be elsewhere. Even a successful block
+can leave the knight open to capture, and the queen may still be
+attacked from another direction. A short search may leave the move
+outside the shortlist. [Tests](../tests/test_planning.py) cover both
+colors, competing attacks, the formation choice, retries and deadlines.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
