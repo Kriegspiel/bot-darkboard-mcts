@@ -124,7 +124,7 @@ def apply_priority_plan(
         if chess.square_rank(event.capture_square) == (0 if color else 7):
             # Even if a pawn took our piece, it had to promote here. A
             # separate pawn try can be less urgent than this recapture.
-            priority = _home_recapture(board, event.capture_square, moves, scores, priority or actions[0]) or priority
+            priority = _best_recapture(board, event.capture_square, moves, scores, priority or actions[0]) or priority
         priority = _lighter_recapture(belief, board, event, moves, scores, priority or actions[0]) or priority
     if priority:
         if deadline is not None and time.monotonic() >= deadline:
@@ -138,6 +138,8 @@ def apply_priority_plan(
         return actions
     if belief.ruleset == "cincinnati" and event and event.capture_square is not None and not event.minimum_pawn_tries:
         escape = _major_escape(belief, board, event, moves, scores)
+        if not escape and event.captured_kind == "PIECE" and board.queens:
+            escape = _queen_recapture(belief, board, event.capture_square, moves, scores)
         if escape:
             return actions if deadline is not None and time.monotonic() >= deadline else _first(actions, escape)
 
@@ -675,14 +677,14 @@ def _capture_gain(board: chess.Board, move: chess.Move, score: ActionScore) -> f
     return tactical + score.legal_probability * (promotion - exposure)
 
 
-def _home_recapture(
+def _best_recapture(
     board: chess.Board,
     target: int,
     moves: dict[str, chess.Move],
     scores: dict[str, ActionScore],
     first: str,
 ) -> str | None:
-    """Compare a back-rank recapture with a pawn try or quieter plan."""
+    """Compare an immediate recapture with a pawn try or quieter plan."""
     lead = moves[first]
     if lead.promotion or lead.to_square == target or scores[first].check_probability >= 0.5:
         return None
@@ -698,6 +700,40 @@ def _home_recapture(
         if gain > best:
             best, choice = gain, uci
     return choice
+
+
+def _queen_recapture(
+    belief: BeliefState,
+    board: chess.Board,
+    target: int,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+) -> str | None:
+    """Resolve a profitable exchange before a pawn push leaves the queen exposed."""
+    first = next(iter(moves))
+    lead = moves[first]
+    if board.piece_type_at(lead.from_square) != chess.PAWN or first[0] != first[2]:
+        return None
+    # A refused attempt can change our view of the path to the capturer.
+    # Let the updated search decide any retry.
+    latest = next((e for e in reversed(referee_events(belief)) if not e.is_status), None)
+    if not latest or not latest.move_done:
+        return None
+    choice = _best_recapture(board, target, moves, scores, first)
+    if not choice:
+        return None
+    source = moves[choice].from_square
+    if board.piece_type_at(source) != chess.QUEEN:
+        return None
+    # A pawn push can interpose or defend the queen. A king alone
+    # cannot take back on a square that remains under attack.
+    after = project_move(board, lead)
+    if after.attackers_mask(belief.color, source) & ~after.kings:
+        return None
+    risk = control_at(cleared_path(belief, board, lead), after, source)
+    if scores[choice].exposed_piece_capture_probability < risk:
+        return choice
+    return None
 
 
 def _lighter_recapture(
