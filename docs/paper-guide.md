@@ -984,6 +984,47 @@ history saved ten attempts and ended in the same mate.
 [Tests](../tests/test_lone_escape.py) exercise both colors, all three
 rules, recent danger, expired evidence and the fallback.
 
+## Cincinnati queen recaptures in 1.6.27
+
+[Ciancarini and Gasparro (2012), §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give short-term goals such as captures priority over formation.
+[Ciancarini and Favini (2010), §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+use control of the destination to model later replies in an exchange.
+A pawn push can attack the last capturer, but gives it a turn to leave
+or even take the queen. The following rule is local to this planner.
+
+After a Cincinnati announcement that we lost a piece other than a
+pawn, compare a quiet, straight pawn push with taking the capturer
+immediately. The announcement identifies our loss and its square.
+The opposing man could still be a pawn. Restricting the loss to a
+non-pawn rules out an en passant capture on a different square.
+
+- Keep check evasions, pawn notices, existing tactical priorities,
+  likely checks or captures and promotions. Only consider the first
+  attempt. A refusal can change the evidence about the recapture path.
+- Use the same trade estimate as for home-rank recaptures. Both the
+  legality and capture estimates must reach 50%. The best recapture
+  must be by a queen and yield a positive estimate greater than the
+  push's. This includes capture value, check pressure, the cost of
+  refusal and the queen's exposure.
+- Project the push first. Keep it if a friendly man other than the
+  king would defend the queen. A king cannot take back on a square
+  under further attack. Compare opposing control there with the
+  estimated danger after the queen recaptures. Give the recapture
+  priority only when its estimate is lower.
+
+Across 429 selected Cincinnati player views, the change improved the
+material estimate in 33, worsened it in one and left it level in the
+rest. The offline grader charged the opponent's best material reply
+and credited a possible recapture on that square. Positions exposing
+any queen or rook fell from 155 to 150. Those exposing the newly moved
+major rose from 52 to 55. A hidden defender can still win the queen.
+Some views share an opening, and the opponent can adapt in later play.
+These checks measure immediate exchanges and cannot establish match
+strength. [Tests](../tests/test_queen_recapture.py) include both colors,
+an interposition, a new defender, another moving piece and a hidden
+knight that can take the queen.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

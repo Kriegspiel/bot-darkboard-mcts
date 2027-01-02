@@ -1,5 +1,20 @@
 # Release Notes
 
+## 1.6.27 — Cincinnati queen recaptures
+
+- After losing a non-pawn piece, Darkboard can recapture immediately
+  with its queen when a quiet pawn push would leave it exposed. The
+  recapture must offer a better exchange and lower estimated danger.
+  Check evasions, pawn notices, promotions and retries keep their
+  existing priorities.
+- In 429 selected views, five fewer positions exposed a major piece,
+  though the moving major was vulnerable in three more positions.
+  At five seconds remaining on 181 selected turns, refusals fell from
+  35 to 26. Neither version ran out of time. See the
+  [comparison and limits](docs/paper-guide.md#cincinnati-queen-recaptures-in-1627).
+- Wild 16, Berkeley, search budgets, fallback, checkpoints and
+  dependencies are unchanged.
+
 ## 1.6.26 — Repeated escapes with a lone king
 
 - When only its king remains outside check, Darkboard can retry a step
