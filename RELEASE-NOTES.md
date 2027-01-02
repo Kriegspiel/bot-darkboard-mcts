@@ -1,5 +1,16 @@
 # Release Notes
 
+## 1.6.23 — Wild 16 capturer evidence
+
+- When our men guard the capture square and a pawn cannot remain
+  there, search now accounts for an enemy piece there. This can
+  reveal a promotion missed by the public pawn count.
+- Search still chooses whether to recapture. A pin can make a reply
+  illegal and swapping the last pieces can give up a win for a draw.
+  See the [evidence and limits](docs/paper-guide.md#wild-16-capturer-evidence-in-1623).
+- Berkeley, Cincinnati, saved beliefs, search limits and dependencies
+  are unchanged.
+
 ## 1.6.22 — Berkeley queen contact checks
 
 - When the king estimate points to one square, the planner can try a

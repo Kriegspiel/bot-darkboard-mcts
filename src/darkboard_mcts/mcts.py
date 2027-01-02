@@ -13,7 +13,13 @@ from typing import TypeVar
 import chess
 
 from darkboard_mcts.belief import BeliefState
-from darkboard_mcts.evidence import RefereeEvent, advance_opponent, condition_attempt, last_opponent_move
+from darkboard_mcts.evidence import (
+    RefereeEvent,
+    advance_opponent,
+    condition_attempt,
+    condition_wild16_capturer,
+    last_opponent_move,
+)
 from darkboard_mcts.king_endgame import rank_king_endgame
 from darkboard_mcts.outcome_model import (
     FIRST_RECAPTURE,
@@ -134,6 +140,7 @@ def search(belief: BeliefState, *, config: MCTSConfig | None = None) -> MCTSResu
     config = config or MCTSConfig.from_env()
     started = time.monotonic()
     deadline = started + config.time_budget_seconds
+    belief = condition_wild16_capturer(belief)
     scores = ranked_action_scores(belief)
     actions = tuple(score.uci for score in scores)
     root = RootNode({})

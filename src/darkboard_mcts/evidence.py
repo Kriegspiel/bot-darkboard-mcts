@@ -485,6 +485,60 @@ def possible_pawn_landings(belief: BeliefState, event: RefereeEvent) -> int:
     return landings & ~chess.BB_BACKRANKS
 
 
+def condition_wild16_capturer(belief: BeliefState) -> BeliefState:
+    """Resolve a current non-pawn capture from the player's own evidence."""
+    if belief.ruleset != "wild16":
+        return belief
+    events = (_event(row, belief, side) for row, side in _history(belief, reverse=True))
+    last = next((e for e in events if e.move_done), None)
+    if not last or last.ours is not False or last.capture_square is None:
+        return belief
+    target = last.capture_square
+    if belief.opponent_pieces[target] == 1:
+        return belief
+    board = _board(belief.visible_fen)
+    if board is None or board.occupied_co[not belief.color] or board.piece_at(target):
+        return belief
+    defenders = board.attackers_mask(belief.color, target)
+    if not defenders:
+        return belief
+
+    # Use the count before the capture, never our own new pawn notice.
+    # A pawn that took on the last rank has already promoted.
+    notice = next((e for e in events if e.move_done or (e.is_status and e.ours is False)), None)
+    previous = next((e for e in events if e.move_done), None) if notice and notice.is_status else notice
+    on_back_rank = chess.BB_SQUARES[target] & chess.BB_BACKRANKS
+    no_pawn_try = notice and (notice.is_status or notice.ours) and notice.pawn_tries == 0
+    if not on_back_rank and not no_pawn_try:
+        return belief
+    # An accepted advance proves every intervening square empty. Only
+    # the enemy capture at the far end has happened since.
+    cleared = 0
+    if previous and previous.ours and previous.uci:
+        try:
+            move = chess.Move.from_uci(previous.uci)
+        except ValueError:
+            return belief
+        if move.to_square == target:
+            cleared = chess.between(move.from_square, target) | chess.BB_SQUARES[move.from_square]
+    if not any(not chess.between(sq, target) & ~cleared for sq in chess.scan_forward(defenders)):
+        return belief
+
+    # A king cannot take on a guarded square, even if its defender is
+    # pinned. Public pawn losses can miss a promotion. Reclassify only
+    # the minimum needed and preserve the total number of men.
+    rows = [list(row) for row in _rows(belief)]
+    kings, pawns, pieces = map(sum, rows)
+    nonkings = pawns + pieces
+    if nonkings < 1 - 1e-8:
+        return belief
+    rows[0][target] = rows[1][target] = 0.0
+    rows[2][target] = 1.0
+    pieces = max(1.0, pieces)
+    totals = kings, max(0.0, nonkings - pieces), pieces
+    return _fit(belief, board, rows, totals, occupied=target)
+
+
 def apply_referee_log_evidence(belief: BeliefState) -> BeliefState:
     """Consume newly visible events exactly once, including quiet opponent turns."""
     start = belief.observed_referee_log_size
