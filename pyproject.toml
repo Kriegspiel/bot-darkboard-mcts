@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bot-darkboard-mcts"
-version = "1.6.25"
+version = "1.6.26"
 description = "Darkboard-inspired Kriegspiel bot for Wild 16, Cincinnati and Berkeley"
 readme = "README.md"
 requires-python = ">=3.15"

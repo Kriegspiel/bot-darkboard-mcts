@@ -1,5 +1,18 @@
 # Release Notes
 
+## 1.6.26 — Repeated escapes with a lone king
+
+- When only its king remains outside check, Darkboard can retry a step
+  that succeeded twice without the usual repetition and reversal costs.
+  Every other adjacent square must have been refused recently, and the
+  return square must have no recent refusal.
+- In 76 selected turns across Wild 16, Cincinnati and Berkeley the two
+  versions played the same accepted moves. Refusals fell from 281 to
+  58 overall, with ten turns requiring more attempts. The opponent
+  can change which exits are safe. See the
+  [evidence and limits](docs/paper-guide.md#lone-king-escapes-in-1626).
+- Search budgets, retry delays, checkpoints and dependencies are unchanged.
+
 ## 1.6.25 — Berkeley evidence from refused moves
 
 - When a rook, bishop or queen cannot move past one square, Darkboard

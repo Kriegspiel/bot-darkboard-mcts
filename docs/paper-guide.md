@@ -948,6 +948,42 @@ of all possible blockers. [Tests](../tests/test_berkeley_blockers.py)
 cover both colors, pin lines, an actual referee refusal, missing
 history and checkpoint restore.
 
+## Lone king escapes in 1.6.26
+
+[Ciancarini and Favini (2010), §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+estimate the legality of a king step from opposing control of the
+destination. Refusal of an adjacent step is direct evidence of danger
+on that square. The opponent can change the attack on the next move.
+
+The local [strategy](../src/darkboard_mcts/strategy.py) usually charges
+for reversing a move and for repeating a move from the same friendly
+position. With just our king left, those costs can send a previously
+successful step behind every recently refused alternative. The search
+and static fallback now waive both costs outside check when all three
+conditions hold.
+
+- The same king step succeeded at least twice from this position in
+  the reversible history. A capture resets that history.
+- The referee refused every other neighboring destination to our king
+  during the last three turns. A refusal from a different origin counts.
+- The referee did not refuse this destination during those turns.
+
+The two successes and the memory window are local choices. A single
+prior success proved less reliable in replay, including one position
+where the repeat gave the opponent a new mating reply. The existing
+control estimate, check evasions, current-turn exclusions and search
+limits still apply. The rule neither forces the step nor discards a
+different exit.
+
+In 76 selected player views from 19 games across the three variants,
+refusals fell from 281 to 58 at 384 visits. All accepted moves matched.
+Only two views had several legal exits, so these results say little
+about survival when a choice is available. Ten views cost extra
+attempts. Replaying one entire defense with each version's own refusal
+history saved ten attempts and ended in the same mate.
+[Tests](../tests/test_lone_escape.py) exercise both colors, all three
+rules, recent danger, expired evidence and the fallback.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
