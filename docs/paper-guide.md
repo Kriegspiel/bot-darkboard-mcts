@@ -833,6 +833,39 @@ queen or interrupt control of a flight. A public refusal costs time.
 The [tests](../tests/test_planning.py) cover both colors, alternate
 hidden defenders, uncertain support, retries and the search deadline.
 
+## Wild 16 capturer evidence in 1.6.23
+
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+describe assigning probability one to a known occupant and normalizing
+the other entries. [Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+use referee announcements to identify short-term goals. Our local
+[Wild 16 inference](../src/darkboard_mcts/evidence.py) combines two
+observations before scoring an immediate reply.
+
+- A zero pawn-try count **before** the enemy capture excludes both an
+  ordinary pawn capture and en passant. Our own new count says nothing
+  about the previous turn. On either back rank the occupant cannot be
+  a pawn, even when a pawn took there and promoted.
+- A friendly attack rules out a king capture. For a sliding defender,
+  every intervening square must have been cleared by our last accepted
+  move to that target. A pinned man still attacks a square for this
+  purpose, though a recapture with that man may be illegal.
+
+Suppose White has queens on b4 and b5. The front queen reaches b8
+and is captured there. Its accepted move proves b5, b6 and b7 clear.
+The queen on b4 guards b8, so the capturer must be a knight, bishop,
+rook or queen. Even with seven opposing pawns reported captured, the
+last one may have promoted earlier. The search reserves one piece
+on b8 and redistributes the remaining mass. It reclassifies only the
+minimum pawn mass needed and preserves the total enemy material count.
+
+This adjustment applies at the root of each search and feeds its
+simulations. It leaves saved observations intact. The normal search
+and planner still choose among replies. With the enemy king on c7,
+Qxb8+ can allow Kxb8 and a draw. A different check may be stronger.
+The [tests](../tests/test_wild16_capturer.py) cover both colors, hidden
+blockers, pinned defenders, en passant, retries and notice order.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic
