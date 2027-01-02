@@ -215,7 +215,19 @@ def decision_adjustment(
     elif route not in memory.forced_pawns:
         weight = memory.unsafe[target] if piece == chess.KING else memory.recent[route]
         bonus -= min(290, 46 * weight) * (0.4 if checking else 1)
-        if not checking:
+        # With just our king, a repeated step may be the only way out.
+        # Keep its normal control estimate when every other adjacent
+        # destination was recently refused. A hidden move can change that.
+        lone_escape = (
+            board.occupied == board.kings
+            and memory.repeated[uci] >= 2
+            and not memory.unsafe[target]
+            and all(
+                memory.unsafe[sq]
+                for sq in chess.scan_forward(chess.BB_KING_ATTACKS[source] & ~chess.BB_SQUARES[target])
+            )
+        )
+        if not checking and not lone_escape:
             # Exact visible-position repeats are much stronger evidence than
             # a simple reversal. A capture or pawn move resets this suffix.
             bonus -= min(850, 215 * memory.repeated[uci])
