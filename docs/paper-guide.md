@@ -866,6 +866,48 @@ Qxb8+ can allow Kxb8 and a draw. A different check may be stronger.
 The [tests](../tests/test_wild16_capturer.py) cover both colors, hidden
 blockers, pinned defenders, en passant, retries and notice order.
 
+## Cincinnati recapture choices in 1.6.24
+
+[Ciancarini and Gasparro, §4](https://dl.ifip.org/db/conf/iwec/icec2012/CiancariniG12.pdf)
+give immediate goals from referee messages priority over formation
+plans. The [planner](../src/darkboard_mcts/planning.py) now compares
+several ways to answer the same Cincinnati capture. The announcement
+locates the loss. It reveals neither the capturer nor the hidden men
+protecting it. Using the control estimate of
+[Ciancarini and Favini, §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf),
+we compare danger on the capture square with danger on the square
+where a rook or queen could stay.
+
+For example, White has Ra1, Qd1, Ke1 and Nf3.
+After a loss on d4, both Qxd4 and Nxd4 might work. If a hidden knight
+on c6 covers d4, losing a knight there costs less than losing the
+queen. If that hidden knight is on b2 instead, Nxd4 leaves Qd1 under
+attack. In both cases the same referee report is possible.
+
+After check evasions and the existing tactical priorities, consider
+a rook or queen recapture starting on our own back rank. A piece on
+the edge has fewer possible attack directions than one in the center.
+Require at least a one-half capture estimate and keep a likely check.
+Otherwise compare scored knight attempts on that square and diagonal
+pawn attempts when the referee confirms a pawn capture is available.
+Neither needs a clear sliding path. Leave promotions alone.
+
+- Require acceptance and conditional capture estimates of at least
+  one half. Use the existing capture and check rewards less refusal
+  cost and the expected loss of the moving man. Require a better
+  estimate than the selected trade. Search order breaks ties.
+- Project the alternative move and clear its route and the captured
+  occupant before recomputing attacks. The major must have a defender
+  other than the king. A king cannot capture on an attacked square.
+  Estimated enemy control of the original square must be below the
+  major’s estimated exposure after the intended recapture.
+
+These limits and the comparison are local choices. A hidden blocker
+or pin can prevent a recapture. The estimate can miss an attack on
+the original square or a check elsewhere. All remaining attempts
+retain their order. [Tests](../tests/test_planning.py) exercise both
+colors, competing attacks, pawn hints, refusals and deadlines.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

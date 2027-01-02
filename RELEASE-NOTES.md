@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.6.24 — Cincinnati recapture choices
+
+- When a rook or queen would recapture from its own back rank, the
+  planner can use a knight or try an announced pawn capture on the
+  same square if the expected trade improves. The major needs support
+  from a man besides the king and lower estimated risk where it stays.
+- An unseen attacker can still take the major. A pin or blocker can
+  cost a refused attempt. See the
+  [decision rule and limits](docs/paper-guide.md#cincinnati-recapture-choices-in-1624).
+- Berkeley, Wild 16, search limits, fallback, saved beliefs and
+  dependencies are unchanged.
+
 ## 1.6.23 — Wild 16 capturer evidence
 
 - When our men guard the capture square and a pawn cannot remain

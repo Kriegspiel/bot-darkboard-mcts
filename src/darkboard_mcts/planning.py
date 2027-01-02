@@ -120,15 +120,12 @@ def apply_priority_plan(
         priority = _mating_net(belief, board, moves, scores)
         if not priority and event:
             priority = _rook_contact(belief, board, moves, scores)
-    if (
-        belief.ruleset == "cincinnati"
-        and event
-        and event.capture_square is not None
-        and chess.square_rank(event.capture_square) == (0 if color else 7)
-    ):
-        # Even if a pawn took our piece, it had to promote here. A
-        # separate pawn try can be less urgent than this recapture.
-        priority = _home_recapture(board, event.capture_square, moves, scores, priority or actions[0]) or priority
+    if belief.ruleset == "cincinnati" and event and event.capture_square is not None:
+        if chess.square_rank(event.capture_square) == (0 if color else 7):
+            # Even if a pawn took our piece, it had to promote here. A
+            # separate pawn try can be less urgent than this recapture.
+            priority = _home_recapture(board, event.capture_square, moves, scores, priority or actions[0]) or priority
+        priority = _lighter_recapture(belief, board, event, moves, scores, priority or actions[0]) or priority
     if priority:
         if deadline is not None and time.monotonic() >= deadline:
             return actions
@@ -699,6 +696,57 @@ def _home_recapture(
             continue
         gain = _capture_gain(board, move, score)
         if gain > best:
+            best, choice = gain, uci
+    return choice
+
+
+def _lighter_recapture(
+    belief: BeliefState,
+    board: chess.Board,
+    event: RefereeEvent,
+    moves: dict[str, chess.Move],
+    scores: dict[str, ActionScore],
+    first: str,
+) -> str | None:
+    """Compare ways to take the same man while keeping a major safe at home."""
+    lead = moves[first]
+    top = scores[first]
+    if (
+        lead.to_square != event.capture_square
+        or chess.square_rank(lead.from_square) != (0 if belief.color else 7)
+        or board.piece_type_at(lead.from_square) not in (chess.ROOK, chess.QUEEN)
+        or top.check_probability >= 0.5
+        or top.capture_probability < 0.5
+    ):
+        return None
+
+    best = _capture_gain(board, lead, top)
+    choice = None
+    for uci, move in moves.items():
+        if move.to_square != event.capture_square or move.promotion:
+            continue
+        piece = board.piece_type_at(move.from_square)
+        if piece == chess.PAWN:
+            diagonal = chess.square_file(move.from_square) != chess.square_file(move.to_square)
+            if not diagonal or not event.minimum_pawn_tries:
+                continue
+        elif piece != chess.KNIGHT:
+            # Stick to attacks without an intervening slider path.
+            continue
+        score = scores.get(uci)
+        if not score or score.legal_probability < 0.5 or score.capture_probability < 0.5:
+            continue
+        gain = _capture_gain(board, move, score)
+        if gain <= best:
+            continue
+        # The recapture removes a potential attacker but can also open
+        # a new line to the rook or queen we would leave behind.
+        after = project_move(board, move)
+        # A king alone cannot take back on a defended square.
+        if not after.attackers_mask(belief.color, lead.from_square) & ~after.kings:
+            continue
+        risk = control_at(cleared_path(belief, board, move), after, lead.from_square)
+        if risk < top.exposed_piece_capture_probability:
             best, choice = gain, uci
     return choice
 
