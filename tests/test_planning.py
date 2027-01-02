@@ -4,7 +4,7 @@ import chess
 import pytest
 
 from darkboard_mcts.belief import BeliefState
-from darkboard_mcts.evaluation import ActionScore
+from darkboard_mcts.evaluation import ActionScore, ranked_action_scores
 from darkboard_mcts.mcts import MCTSConfig, search
 from darkboard_mcts.planning import apply_priority_plan
 from darkboard_mcts.search import after_attempt
@@ -1948,3 +1948,155 @@ def test_berkeley_supported_contact_keeps_a_projected_mating_check_in_front():
         board.push_uci(uci)
         assert board.is_checkmate()
         board.pop()
+
+
+def _recapture_options(color=chess.WHITE):
+    board = chess.Board("8/8/8/8/8/5N2/8/R2QK3 w - - 0 1")
+    if not color:
+        board = board.mirror()
+    actions = ("d1d4", "e1e2", "f3d4") if color else ("d8d5", "e8e7", "f6d5")
+    major, quiet, minor = actions
+    target = chess.parse_square(major[2:])
+    view = BeliefState(
+        color, board.fen(), actions, ruleset="cincinnati", ply=25,
+        referee_log=(
+            {"actor": "opponent", "capture_square": major[2:], "captured_piece_announcement": "PAWN"},
+            {"actor": "self", "kind": "status", "next_turn_has_pawn_capture": False},
+        ),
+        opponent_pieces=tuple(float(sq == target) for sq in chess.SQUARES),
+    )
+    scores = {
+        major: ActionScore(major, 550, capture_probability=1, capture_value=360, exposed_piece_capture_probability=0.25),
+        quiet: ActionScore(quiet, 400),
+        minor: ActionScore(minor, 300, capture_probability=1, capture_value=360, exposed_piece_capture_probability=0.25),
+    }
+    return view, scores
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_cincinnati_compares_recaptures_outside_the_formation_shortlist(color):
+    view, scores = _recapture_options(color)
+    major, quiet, minor = view.legal_actions
+    # The occupant on d4 would be a possible attacker of d1 until taken.
+    assert _plan(view, scores) == (minor, major, quiet)
+    assert _plan(view, scores, deadline=0) == view.legal_actions
+    assert _plan(after_attempt(view, minor, {"move_done": False, "announcement": "ILLEGAL_MOVE"}), scores)[0] == major
+
+    # The same announcement is compatible with either knight location.
+    # A hidden attack on the queen's starting square can spoil this plan.
+    for knight, victim in ((chess.C6, major[2:]), (chess.B2, major[:2])):
+        board = chess.Board("8/7k/8/8/3b4/5N2/8/R2QK3 w - - 0 1")
+        board.set_piece_at(knight, chess.Piece(chess.KNIGHT, chess.BLACK))
+        if not color:
+            board = board.mirror()
+            knight = chess.square_mirror(knight)
+        assert board.is_valid() and not board.is_check()
+        assert board.is_capture(board.parse_uci(major))
+        board.push_uci(minor)
+        assert board.is_capture(board.parse_uci(chess.square_name(knight) + victim))
+
+
+@pytest.mark.parametrize("ruleset", ["wild16", "berkeley"])
+def test_lighter_recapture_does_not_change_other_variants(ruleset):
+    view, scores = _recapture_options()
+    assert _plan(replace(view, ruleset=ruleset), scores) == view.legal_actions
+
+
+def test_lighter_recapture_needs_support_on_the_square_left_behind():
+    view, scores = _recapture_options()
+    # No friendly man covers d1 once the knight moves.
+    unguarded = replace(view, visible_fen="8/8/8/8/8/5N2/8/3Q3K w - - 0 1", legal_actions=("d1d4", "f3d4"))
+    assert _plan(unguarded, scores) == unguarded.legal_actions
+    # A king alone cannot necessarily take back on a defended square.
+    king_only = replace(view, visible_fen="8/8/8/8/8/5N2/8/3QK3 w - - 0 1")
+    assert _plan(king_only, scores) == king_only.legal_actions
+    # Even with support, a possible knight attack on d1 makes staying riskier.
+    danger = tuple(float(sq in (chess.D4, chess.B2)) for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_pieces=danger), scores) == view.legal_actions
+
+
+def test_lighter_recapture_counts_newly_opened_lines_to_the_original_square():
+    view, scores = _recapture_options()
+    # Nf3 currently screens d1 from a possible diagonal attacker on g4.
+    danger = tuple(float(sq in (chess.D4, chess.G4)) for sq in chess.SQUARES)
+    assert _plan(replace(view, opponent_pieces=danger), scores) == view.legal_actions
+
+
+def test_lighter_recapture_keeps_a_check_and_requires_a_better_trade():
+    view, scores = _recapture_options()
+    major, quiet, minor = view.legal_actions
+    for updated in (
+        replace(scores[major], check_probability=0.5),
+        replace(scores[major], capture_probability=0.49),
+        replace(scores[major], exposed_piece_capture_probability=0),
+    ):
+        assert _plan(view, {**scores, major: updated}) == view.legal_actions
+    for updated in (
+        replace(scores[minor], legal_probability=0.49),
+        replace(scores[minor], capture_probability=0.49),
+        replace(scores[minor], capture_value=215),  # equal net gain of 135
+        replace(scores[minor], legality_penalty=150),
+    ):
+        assert _plan(view, {**scores, minor: updated}) == view.legal_actions
+    assert _plan(view, {major: scores[major], quiet: scores[quiet]}) == view.legal_actions
+
+
+def test_lighter_recapture_needs_the_latest_loss_and_never_overrides_an_evasion():
+    view, scores = _recapture_options()
+    for event in (
+        {"actor": "opponent", "capture_square": "g4"},
+        {"actor": "opponent", "move_done": True},
+        {"actor": "opponent", "capture_square": "d4", "checks": ["CHECK_KNIGHT"]},
+    ):
+        current = replace(view, referee_log=(*view.referee_log, event))
+        assert _plan(current, scores)[0] != "f3d4"
+
+
+def test_cincinnati_rook_keeps_priority_over_a_bishop_but_can_yield_to_a_pawn_try():
+    view, scores = _recapture_options()
+    view = replace(
+        view, visible_fen="8/8/8/8/8/2P5/5B2/R2RK3 w - - 0 1", legal_actions=("d1d4", "c3d4", "f2d4")
+    )
+    rook, pawn, bishop = view.legal_actions
+    scores = {
+        rook: scores[rook],
+        pawn: replace(scores["f3d4"], uci=pawn),
+        bishop: replace(scores["f3d4"], uci=bishop),
+    }
+    assert _plan(view, scores) == (rook, pawn, bishop)
+    yes = {"actor": "self", "kind": "status", "message": "Has pawn capture"}
+    assert _plan(replace(view, referee_log=(view.referee_log[0], yes)), scores) == (pawn, rook, bishop)
+
+
+def test_cincinnati_retains_a_selected_promotion_and_skips_unavailable_minor_moves():
+    view, scores = _recapture_options()
+    first = "b7b8q"
+    view = replace(
+        view, visible_fen="8/1P6/8/8/8/5N2/8/R2QK3 w - - 0 1", legal_actions=(first, "d1d4", "f3d4")
+    )
+    scores[first] = ActionScore(first, 600)
+    assert _plan(view, scores) == view.legal_actions
+    only_major = replace(view, legal_actions=("d1d4", first))
+    assert _plan(only_major, scores) == only_major.legal_actions
+
+
+def test_zero_search_budget_keeps_static_ranking_after_a_cincinnati_loss():
+    view, _ = _recapture_options()
+    result = search(view, config=MCTSConfig(time_budget_seconds=0))
+    assert result.used_fallback
+    assert result.actions == tuple(score.uci for score in ranked_action_scores(view))
+
+
+@pytest.mark.parametrize("color", [chess.WHITE, chess.BLACK])
+def test_cincinnati_does_not_leave_an_advanced_queen_for_a_minor_recapture(color):
+    view, scores = _recapture_options(color)
+    major, _, minor = view.legal_actions
+    board = chess.Board(view.visible_fen)
+    source = chess.D2 if color else chess.D7
+    board.remove_piece_at(chess.parse_square(major[:2]))
+    board.set_piece_at(source, chess.Piece(chess.QUEEN, color))
+    board.set_piece_at(chess.A2 if color else chess.A7, chess.Piece(chess.ROOK, color))
+    advanced = chess.square_name(source) + major[2:]
+    view = replace(view, visible_fen=board.fen(), legal_actions=(advanced, minor))
+    scores[advanced] = replace(scores.pop(major), uci=advanced)
+    assert _plan(view, scores) == view.legal_actions
