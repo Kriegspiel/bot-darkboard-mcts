@@ -908,6 +908,46 @@ the original square or a check elsewhere. All remaining attempts
 retain their order. [Tests](../tests/test_planning.py) exercise both
 colors, competing attacks, pawn hints, refusals and deadlines.
 
+## Berkeley blockers in 1.6.25
+
+[Ciancarini and Favini (2010), §5.2](https://ics.uci.edu/~dechter/courses/ics-295/fall-2019/papers/2010-mtc-aij.pdf)
+estimate a sliding move's legality from vacancy along its route and
+the chance of a pin. A known occupied square receives total probability
+one across the three matrices. This local extension uses a real Berkeley
+refusal to detect two cases in which the previous estimates could violate
+those constraints.
+
+First check that the bishop, rook or queen could make the move on
+the player's board and the opponent's last move gave no check. If
+leaving the source could expose the king, retain the usual uncertain
+update. A friendly piece between king and mover still blocks the line.
+Moving along that line also rules out a pin as the sole cause of refusal.
+
+A blocker must lie strictly between the source and destination. The
+first blocker cannot be the opposing king because it would already
+have been in check.
+
+- With one intervening square, reserve it for an enemy pawn or other
+  piece. Use the existing proportions there, or the overall class
+  estimates if both probabilities were zero. A pawn cannot remain
+  on either back rank.
+- With several intervening squares along a back rank, act only when
+  the estimate for opposing pieces other than king and pawns is below
+  one. Raise it to one at the expense of the pawn estimate. Give the
+  intervening squares equal starting weights and fit them around the
+  possible king locations. Exclude the square nearest the mover from
+  the king estimate. The king could be behind a blocker farther along
+  the route.
+
+The [update](../src/darkboard_mcts/evidence.py) runs on real responses
+and scoresheet replay. Simulated search branches retain the existing
+uncertain estimate. It is still possible to misjudge the blocker's
+type, lose a piece on a different line or allow mate. Later play
+redistributes these probabilities. The matrices store no joint record
+of all possible blockers. [Tests](../tests/test_berkeley_blockers.py)
+cover both colors, pin lines, an actual referee refusal, missing
+history and checkpoint restore.
+
 ## Assumptions and limits
 
 - The early minimax player, full-board sampling (A) and long stochastic

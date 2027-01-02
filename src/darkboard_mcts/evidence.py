@@ -576,7 +576,7 @@ def apply_referee_log_evidence(belief: BeliefState) -> BeliefState:
                 belief, board, event.minimum_pawn_tries, ours=True, occupied=capture_square, in_check=in_check
             )
         elif not event.move_done and event.ours and event.uci:
-            belief = condition_attempt(belief, board, event.uci, event)
+            belief = condition_attempt(belief, board, event.uci, event, observed=True)
         elif event.capture_square is not None:
             # Our capture was already deducted from the API's public counts.
             belief = _fit(
@@ -595,11 +595,68 @@ def apply_move_result_evidence(belief: BeliefState, *, uci: str, result: Mapping
     if board is not None:
         belief = _initialize_if_missing(belief)
         event = _event(result, belief)
-        belief = condition_attempt(belief, board, uci, event)
+        belief = condition_attempt(belief, board, uci, event, observed=True)
     return replace(belief, observed_referee_log_size=max(len(belief.referee_log), belief.observed_referee_log_size) + 1)
 
 
-def condition_attempt(belief: BeliefState, board: chess.Board, uci: str, event: RefereeEvent) -> BeliefState:
+def _blocked_slide(
+    belief: BeliefState,
+    board: chess.Board,
+    move: chess.Move,
+    path: int,
+    rows: list[list[float]],
+    totals: list[float],
+) -> BeliefState | None:
+    """Recover a known occupied square or a missing back-rank piece in Berkeley."""
+    single = path.bit_count() == 1
+    back_rank = not path & ~chess.BB_BACKRANKS
+    if not single and (not back_rank or totals[2] >= 1):
+        return None
+    king = board.king(belief.color)
+    last = last_opponent_move(belief)
+    if (
+        not last
+        or last.ours is not False
+        or last.checks
+        or king is None
+        or board.occupied_co[not belief.color]
+        or not board.is_pseudo_legal(move)
+        or totals[1] + totals[2] < 1 - 1e-8
+    ):
+        return None
+    # If moving could expose our king, a pin alone explains the refusal.
+    source = move.from_square
+    ray = chess.ray(king, source)
+    if ray and not ray & chess.BB_SQUARES[move.to_square] and not chess.between(king, source) & board.occupied:
+        return None
+
+    # A king cannot be the first blocker. It would already be in check.
+    # A blocker along a back rank also cannot be a pawn.
+    if back_rank and totals[2] < 1:
+        totals[1] = max(0.0, totals[1] + totals[2] - 1)
+        totals[2] = 1.0
+
+    if single:
+        square = chess.lsb(path)
+        rows[0][square] = 0.0
+        if not (rows[1][square] or rows[2][square]):
+            rows[1][square], rows[2][square] = totals[1], totals[2]
+        return _fit(belief, board, rows, totals, occupied=square)
+
+    # A back-rank refusal contradicts a piece estimate below one.
+    # The intervening squares share one piece. The nearest one cannot
+    # hold the king, even if it had the entire prior king estimate.
+    nearest = chess.lsb(path) if source < move.to_square else chess.msb(path)
+    rows[0][nearest] = 0.0
+    if not any(rows[0]):
+        rows[0] = [float(sq != nearest) for sq in chess.SQUARES]
+    rows[2] = [float(bool(path & bit)) for bit in chess.BB_SQUARES]
+    return _fit(belief, board, rows, totals)
+
+
+def condition_attempt(
+    belief: BeliefState, board: chess.Board, uci: str, event: RefereeEvent, *, observed: bool = False
+) -> BeliefState:
     """Condition on a real or simulated attempt, leaving history and the viewer FEN unchanged."""
     try:
         move = chess.Move.from_uci(uci)
@@ -616,6 +673,14 @@ def condition_attempt(belief: BeliefState, board: chess.Board, uci: str, event: 
     target = move.to_square
     path = chess.between(move.from_square, target)
     if not event.move_done:
+        # Hypothetical refusals in the search have no new referee report.
+        if (
+            observed and belief.ruleset == "berkeley" and path
+            and piece.piece_type in (chess.BISHOP, chess.ROOK, chess.QUEEN)
+        ):
+            updated = _blocked_slide(belief, board, move, path, rows, totals)
+            if updated is not None:
+                return updated
         if piece.piece_type == chess.PAWN:
             if chess.square_file(move.from_square) != chess.square_file(target):
                 # A legal target can also fail through a pin or unresolved check.

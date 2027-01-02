@@ -1,5 +1,20 @@
 # Release Notes
 
+## 1.6.25 — Berkeley evidence from refused moves
+
+- When a rook, bishop or queen cannot move past one square, Darkboard
+  can now mark that square occupied. It first rules out check and a
+  possible pin. A refusal along a back rank can also reveal that an
+  opposing piece survives even when the model expected only pawns.
+- Across 324 selected retries, exposed rooks and queens fell from
+  146 to 122. Results later in the game were mixed. Across all 259
+  turns in the four latest games, there were five fewer refusals and
+  one fewer exposed major, but the material estimate after the strongest
+  reply fell by 900 centipawns in total. See the
+  [evidence and limits](docs/paper-guide.md#berkeley-blockers-in-1625).
+- Cincinnati, Wild 16, search limits, fallback, checkpoint format and
+  dependencies are unchanged.
+
 ## 1.6.24 — Cincinnati recapture choices
 
 - When a rook or queen would recapture from its own back rank, the
